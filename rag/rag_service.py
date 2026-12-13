@@ -21,13 +21,9 @@ Context Builder
 Answer Generator
 """
 
-import os
-from pathlib import Path
 from typing import Any, cast
 
-from dotenv import load_dotenv
-
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 from rag.generation.answer_generator import AnswerGenerator
 from rag.knowledgebase.kb_manager import KBManager
 from rag.model.rag_response import RagResponse
@@ -35,36 +31,22 @@ from rag.retrieval.context_builder import ContextBuilder
 from rag.retrieval.reranker import FlashRankReranker
 from rag.retrieval.retriever import HybridRetriever
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
-# logger = get_logger(__name__)
+logger = get_logger(__name__)
 
 
 class RAGService:
     """
-    Main public RAG entry point.
+    Coordinate loading, retrieval, reranking, context building, and generation.
 
-    Existing usages continue to work:
-
-    rag = RAGService()
-
-    rag.ensure_loaded()
-
-    rag.ready
-
-    rag.doc_count
-
-    rag.reset()
+    This facade keeps clients independent from individual RAG implementation
+    classes and also provides compatibility helpers for readiness and document
+    management.
     """
 
     def __init__(self):
 
+        # Share the same Chroma repository with retrieval so all pipeline stages
+        # observe the same collection instance and persisted state.
         self.kb_manager = KBManager()
 
         self.retriever = HybridRetriever(chroma_repository=self.kb_manager.repository)
@@ -109,16 +91,20 @@ class RAGService:
         """
         Current KB status.
         """
-        return self.kb_manager.stats()
+        kb_stats = self.kb_manager.stats()
+        registry_stats = self.kb_manager.registry_stats()
+
+        return {
+            **kb_stats,
+            "indexed_documents": registry_stats["document_count"],
+            "registry_chunks": registry_stats["total_chunks"],
+        }
 
     # --------------------------------------------------
     # Retrieval APIs
     # --------------------------------------------------
 
-    def search(
-        self,
-        query: str,
-    ):
+    def search(self, query: str):
         """
         Retrieval only.
 
@@ -129,6 +115,8 @@ class RAGService:
             logger.warning("RAG not ready")
             return []
 
+        # Retrieval does not generate an answer; this API is useful for
+        # diagnostics and applications that want ranked source candidates.
         retrieval_results = self.retriever.retrieve(query=query)
 
         return self.reranker.rerank(
@@ -140,10 +128,7 @@ class RAGService:
     # RAG APIs
     # --------------------------------------------------
 
-    def query(
-        self,
-        question: str,
-    ) -> RagResponse:
+    def query(self, question: str) -> RagResponse:
         """
         Full RAG flow.
 
@@ -164,28 +149,21 @@ class RAGService:
             )
 
         try:
-            #
-            # Retrieval
-            #
+            # First retrieve candidates by semantic and keyword matching.
             retrieval_results = self.retriever.retrieve(query=question)
 
-            #
-            # Re-ranking
-            #
+            # Re-ranking improves result ordering, then the low floor removes
+            # weak matches before context relevance is evaluated.
             reranked_results = self.reranker.rerank(
                 query=question,
                 results=retrieval_results,
             )
             reranked_results = [r for r in reranked_results if r.rerank_score >= 0.05]
 
-            #
-            # Context validation
-            #
+            # Do not send an answer prompt if the configured context builder
+            # finds no sufficiently relevant chunks.
             has_context = self.context_builder.has_relevant_context(reranked_results)
 
-            #
-            # No relevant documents
-            #
             if not has_context:
                 logger.info("No relevant context found.")
 
@@ -247,8 +225,8 @@ class RAGService:
             results=retrieval_results,
         )
         for i, result in enumerate(
-                reranked_results[:10],
-                start=1,
+            reranked_results[:10],
+            start=1,
         ):
             logger.info(
                 f"""
@@ -258,9 +236,9 @@ class RAGService:
 
         Rerank: {result.rerank_score:.4f}
 
-        File: {result.metadata.get('file_name')}
+        File: {result.metadata.get("file_name")}
 
-        Page: {result.metadata.get('page')}
+        Page: {result.metadata.get("page")}
 
         Text:
 
@@ -283,3 +261,73 @@ class RAGService:
                 }
             )
         return context, sources
+
+    # ==================================================
+    # Document Management
+    # ==================================================
+
+    def add_document(self, file_path: str) -> dict:
+        """
+        Add a single document to the
+        knowledge base.
+
+        Duplicate detection is handled
+        by the ingestion service.
+
+        Args:
+            file_path:
+                Full PDF path.
+
+        Returns:
+            Operation result.
+        """
+
+        return self.kb_manager.add_document(file_path)
+
+    def remove_document(self, file_name: str, delete_file: bool = False) -> dict:
+        """
+        Remove a single document and
+        all associated chunks.
+
+        Args:
+            file_name:
+                Document file name.
+            delete_file:
+                Whether to delete the file from disk.
+
+        Returns:
+            Operation result.
+        """
+
+        return self.kb_manager.remove_document(file_name, delete_file=delete_file)
+
+    def reindex_document(self, file_name: str) -> dict:
+        """
+        Rebuild a single document.
+
+        Existing chunks are removed
+        before re-ingestion.
+
+        Args:
+            file_name:
+                Document file name.
+
+        Returns:
+            Operation result.
+        """
+
+        return self.kb_manager.reindex_document(file_name)
+
+    def list_documents(self) -> list[dict]:
+        """
+        Return all indexed documents.
+        """
+
+        return self.kb_manager.list_documents()
+
+    def document_stats(self) -> dict:
+        """
+        Registry statistics.
+        """
+
+        return self.kb_manager.registry_stats()

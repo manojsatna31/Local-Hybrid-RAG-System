@@ -2,7 +2,7 @@
 
 - Python 3.10 or later
 - Ollama
-- A chat model, such as `gemma4:e4b`
+- A chat model, such as `llama3.1:latest`
 - The `nomic-embed-text` embedding model
 - `pip` and a Python virtual environment
 
@@ -21,7 +21,7 @@ ollama --version
 Pull the chat and embedding models:
 
 ```bash
-ollama pull gemma4:e4b
+ollama pull llama3.1:latest
 ollama pull nomic-embed-text
 ollama list
 ```
@@ -57,14 +57,17 @@ Create or update `.env`:
 ```dotenv
 BASE_URL=http://localhost:11434/v1
 API_KEY=ollama
-MODEL=gemma4:e4b
-DATA_PATH=knowledge
-CHROMA_PATH=chroma_db
+MODEL=llama3.1:latest
+RAG_DOCUMENTS_PATH=./knowledge
+RAG_CHROMA_PATH=./chroma_db
+RAG_COLLECTION_NAME=knowledge_base
+OLLAMA_HOST=http://localhost:11434
+RAG_EMBEDDING_MODEL=nomic-embed-text
 
 LOG_LEVEL=INFO
 LOG_FILE=logs/agent.log
 LOG_SUPPRESS=watchfiles,httpx,httpcore,uvicorn.access
-``
+```
 ## Knowledge Database Setup
 
 Create a `knowledge` directory and place PDF files inside it:
@@ -75,3 +78,6 @@ knowledge/
 ├── policy.pdf
 └── training-material.pdf
 ```
+
+
+streamlit run rag_ui.py

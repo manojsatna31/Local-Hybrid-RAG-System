@@ -6,31 +6,26 @@ using the retrieved RAG context and LLM.
 """
 
 import os
-from pathlib import Path
 
-from dotenv import load_dotenv
 from openai import OpenAI
 
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
-# logger = get_logger(__name__)
+logger = get_logger(__name__)
 
 
 class AnswerGenerator:
     """
-    Generates answers using RAG context.
+    Generate grounded or fallback answers through an OpenAI-compatible LLM API.
+
+    The client targets Ollama by default but can be pointed at any compatible
+    BASE_URL and API_KEY configuration.
     """
 
     def __init__(self):
 
+        # RAG-specific defaults keep the API compatible with local Ollama while
+        # allowing deployment overrides through environment variables.
         self.base_url = os.getenv("BASE_URL", "http://localhost:11434/v1")
 
         self.api_key = os.getenv("API_KEY", "ollama")
@@ -64,24 +59,6 @@ class AnswerGenerator:
             Generated answer
         """
 
-        #         prompt = f"""
-        # You are a helpful AI assistant.
-        #
-        # Answer the question using ONLY the
-        # provided context.
-        #
-        # If the answer cannot be found in
-        # the context, say:
-        #
-        # "I could not find the answer in the
-        # provided knowledge base."
-        #
-        # Context:
-        # {context}
-        #
-        # Question:
-        # {question}
-        # """
         prompt = f"""
 You are answering questions from educational content.
 
@@ -99,6 +76,8 @@ Question:
 """
 
         try:
+            # Record generation inputs and routing at debug/info level to help
+            # trace which model and endpoint handled a request.
             logger.info(f"Generating answer using context {context}")
             logger.info(f"Generating answer using question {question}")
             logger.info(f"Model:{self.model} URL:{self.base_url}")

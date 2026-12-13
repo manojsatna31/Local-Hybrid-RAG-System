@@ -16,35 +16,27 @@ Reranked RetrievalResult[]
 """
 
 import os
-from pathlib import Path
 
-from dotenv import load_dotenv
 from flashrank import Ranker, RerankRequest
 
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 from rag.model.retrieval_result import RetrievalResult
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
-# logger = get_logger(__name__)
+logger = get_logger(__name__)
 
 
 class FlashRankReranker:
     """
-    FlashRank reranker.
+    Reorder hybrid candidates using a FlashRank cross-encoder-style model.
 
-    Uses a cross-encoder style reranker to
-    improve relevance ordering.
+    The reranker assigns a relevance score to each query/passage pair and
+    returns passages in relevance order rather than producing new text.
     """
 
     def __init__(self):
 
+        # Keep the model configurable so deployments can select a lighter or
+        # higher-quality FlashRank model without changing application code.
         self.model_name = os.getenv("FLASHRANK_MODEL", "ms-marco-MiniLM-L-12-v2")
 
         logger.info(f"Initializing FlashRank model: {self.model_name}")
@@ -57,14 +49,14 @@ class FlashRankReranker:
         results: list[RetrievalResult],
     ) -> list[RetrievalResult]:
         """
-        Rerank retrieval candidates.
+        Score and reorder retrieval candidates for the supplied query.
 
         Args:
-            query: User question
-            results: Hybrid retrieval results
+            query: Natural-language user question.
+            results: Candidates returned by hybrid retrieval.
 
         Returns:
-            Reranked retrieval results
+            The original result objects with rerank scores, ordered by relevance.
         """
 
         if not results:
@@ -73,6 +65,8 @@ class FlashRankReranker:
         try:
             passages = []
 
+            # FlashRank needs only stable chunk IDs and passage text. Metadata
+            # remains attached to the original RetrievalResult objects.
             for result in results:
                 passages.append(
                     {
@@ -88,6 +82,8 @@ class FlashRankReranker:
 
             reranked = self.ranker.rerank(rerank_request)
 
+            # Map reranker IDs back to the original objects so hybrid scores,
+            # document IDs, text, and metadata are not lost.
             lookup = {result.chunk_id: result for result in results}
 
             final_results = []
@@ -113,10 +109,8 @@ class FlashRankReranker:
         except Exception:
             logger.exception("FlashRank reranking failed")
 
-            #
-            # Fail gracefully.
-            # Return hybrid results.
-            #
+            # Preserve availability: on reranker failure, return the original
+            # hybrid ordering rather than failing the entire RAG pipeline.
             return results
 
     def top_k(
@@ -126,12 +120,12 @@ class FlashRankReranker:
         k: int,
     ) -> list[RetrievalResult]:
         """
-        Rerank and return top-k.
+        Rerank candidates and return only the requested number of highest-ranked results.
 
         Args:
-            query: User question
-            results: Retrieval results
-            k: Number of results
+            query: Natural-language user question.
+            results: Candidates to rerank.
+            k: Maximum number of reranked candidates to return.
 
         Returns:
             Top-k reranked results

@@ -12,48 +12,33 @@ later be re-ranked using FlashRank.
 
 import hashlib
 import os
-from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
 from rank_bm25 import BM25Okapi
 
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 from rag.knowledgebase.chroma_repository import ChromaRepository
 from rag.model.retrieval_result import RetrievalResult
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
-# logger = get_logger(__name__)
+logger = get_logger(__name__)
 
 
 class HybridRetriever:
     """
-    Hybrid Retriever.
+    Runs semantic and keyword retrieval, then combines both result sets.
 
-    Query
-      │
-      ├── Vector Search
-      │
-      ├── BM25 Search
-      │
-      └── Merge Scores
-              ↓
-      RetrievalResult[]
+    Environment variables control the candidate limits and relative weight of
+    each retrieval branch without requiring code changes.
     """
 
     def __init__(
         self,
         chroma_repository: ChromaRepository | None = None,
     ):
+        # Allow a repository to be injected for tests or alternate backends.
         self.repository = chroma_repository or ChromaRepository()
 
+        # Candidate limits keep the reranking stage and BM25 index reasonably small.
         self.vector_top_k = int(
             os.getenv(
                 "RAG_VECTOR_TOP_K",
@@ -81,6 +66,8 @@ class HybridRetriever:
                 "0.3",
             )
         )
+        # Retained for configuration compatibility; filtering is applied later
+        # only when an explicit threshold policy is enabled.
         self.min_hybrid_score = float(
             os.getenv(
                 "RAG_MIN_HYBRID_SCORE",
@@ -97,13 +84,13 @@ class HybridRetriever:
         query: str,
     ) -> list[RetrievalResult]:
         """
-        Perform hybrid retrieval.
+        Retrieve candidates with vector and BM25 search, then merge and rank them.
 
         Args:
-            query: User question
+            query: Natural-language user question.
 
         Returns:
-            List[RetrievalResult]
+            Deduplicated retrieval candidates sorted by descending hybrid score.
         """
         logger.info(f"Hybrid retrieval started for query: {query}")
 
@@ -133,13 +120,13 @@ class HybridRetriever:
         query: str,
     ) -> list[RetrievalResult]:
         """
-        Retrieve chunks using vector similarity.
+        Retrieve the closest chunks by semantic similarity.
 
         Args:
-            query: User question
+            query: Natural-language user question.
 
         Returns:
-            list[RetrievalResult]
+            Candidate chunks with vector similarity scores.
         """
         try:
             search_results = self.repository.similarity_search(
@@ -152,14 +139,9 @@ class HybridRetriever:
             for doc, distance in search_results:
                 metadata = doc.metadata if doc.metadata else {}
 
-                #
-                # Convert distance to similarity
-                # Lower distance = better match
-                #
-                #                 similarity = max(
-                #                     0.0,
-                #                     1.0 - float(distance),
-                #                 )
+                # Chroma supplies a distance, while the rest of the pipeline uses
+                # similarity scores. This conversion keeps zero distance at 1.0
+                # and asymptotically approaches zero for larger distances.
                 similarity = 1.0 / (1.0 + float(distance))
 
                 results.append(
@@ -195,13 +177,13 @@ class HybridRetriever:
         query: str,
     ) -> list[RetrievalResult]:
         """
-        Retrieve chunks using BM25 keyword search.
+        Retrieve chunks using BM25 over the collection's full text.
 
         Args:
-            query: User question
+            query: Natural-language user question.
 
         Returns:
-            List[RetrievalResult]
+            Top BM25 candidates for the query.
         """
         try:
             collection = self.repository.get_collection()
@@ -217,6 +199,8 @@ class HybridRetriever:
             if not documents:
                 return []
 
+            # The in-memory index mirrors the complete Chroma collection.
+            # Lowercasing and whitespace splitting provide consistent, lightweight tokenization.
             tokenized_docs = [document.lower().split() for document in documents]
 
             bm25 = BM25Okapi(tokenized_docs)
@@ -267,13 +251,14 @@ class HybridRetriever:
         self,
         text: str,
     ) -> str:
-
+        """Collapse whitespace and casing before generating a deduplication key."""
         return " ".join(text.lower().split())
 
     def _create_dedupe_key(
         self,
         result: RetrievalResult,
     ) -> str:
+        """Build a stable identity from source, page, and normalized chunk text."""
         source = result.metadata.get("source", "unknown")
         page = result.metadata.get("page", -1)
         text_hash = hashlib.md5(
@@ -291,30 +276,27 @@ class HybridRetriever:
         bm25_results: list[RetrievalResult],
     ) -> list[RetrievalResult]:
         """
-        Merge vector and BM25 results.
+        Deduplicate retrieval results and combine vector/BM25 scores.
 
         Args:
-            vector_results: Semantic results
-            bm25_results: Keyword results
+            vector_results: Semantic candidates.
+            bm25_results: Keyword candidates.
 
         Returns:
-            Combined RetrievalResult list
+            Unique candidates sorted by descending weighted hybrid score.
         """
         merged: dict[
             str,
             RetrievalResult,
         ] = {}
 
-        #
-        # Add vector results
-        #
+        # Vector hits seed the merge and retain rich semantic score metadata.
         for result in vector_results:
             key = self._create_dedupe_key(result)
             merged[key] = result
 
-        #
-        # Merge BM25 results
-        #
+        # Repeated BM25 hits are merged with existing chunks instead of creating
+        # duplicate candidates. The strongest keyword score is retained.
         for result in bm25_results:
             key = self._create_dedupe_key(result)
             if key in merged:
@@ -325,6 +307,8 @@ class HybridRetriever:
             else:
                 merged[key] = result
 
+        # BM25 scores use raw corpus-dependent values, so normalize them relative
+        # to the strongest score in this merged result set.
         max_bm25 = max(
             (result.bm25_score for result in merged.values()),
             default=1.0,
@@ -345,11 +329,6 @@ class HybridRetriever:
             key=lambda x: x.hybrid_score,
             reverse=True,
         )
-        #         final_results = [
-        #             r
-        #             for r in final_results
-        #             if r.hybrid_score >= self.min_hybrid_score
-        #         ]
 
         logger.info(f"Merged into {len(final_results)} hybrid results")
 

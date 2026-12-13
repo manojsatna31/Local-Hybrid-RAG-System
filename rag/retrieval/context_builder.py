@@ -15,32 +15,26 @@ Responsibilities:
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 from rag.model.retrieval_result import RetrievalResult
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
-# logger = get_logger(__name__)
+logger = get_logger(__name__)
 
 
 class ContextBuilder:
     """
-    Builds LLM-ready context from
-    reranked retrieval results.
+    Converts reranked candidates into bounded, source-attributed LLM context.
+
+    Environment variables determine how many chunks may be included and the
+    minimum rerank score required for a chunk to be considered relevant.
     """
 
     def __init__(self):
 
+        # Limit prompt size by chunk count in addition to filtering weak matches.
         self.max_chunks = int(os.getenv("RAG_MAX_CONTEXT_CHUNKS", "5"))
 
+        # Chunks below this rerank score are excluded from the final context.
         self.min_rerank_score = float(os.getenv("RAG_MIN_RERANK_SCORE", "0.20"))
 
     def build(
@@ -78,11 +72,18 @@ class ContextBuilder:
 
         context_parts = []
 
+        # Number documents in context order to make source boundaries and
+        # citation debugging explicit in the prompt.
         for index, result in enumerate(
             filtered_results,
             start=1,
         ):
-            file_name = result.metadata.get("file_name") or  Path(  result.metadata.get("source", "unknown")).name
+            # Prefer an explicit display name; otherwise normalize an absolute
+            # or relative source path to the filename only.
+            file_name = (
+                result.metadata.get("file_name")
+                or Path(result.metadata.get("source", "unknown")).name
+            )
             page = result.metadata.get("page", "?")
 
             chunk_id = result.metadata.get("chunk_id", "?")
@@ -109,18 +110,19 @@ class ContextBuilder:
         results: list[RetrievalResult],
     ) -> list[RetrievalResult]:
         """
-        Apply score filtering and chunk limits.
+        Remove weak rerank matches and cap the number of prompt chunks.
 
         Args:
-            results: Retrieval results.
+            results: Reranked retrieval candidates.
 
         Returns:
-            Filtered retrieval results.
+            Relevant results ordered as received, limited to max_chunks.
         """
 
         if not results:
             return []
 
+        # Filtering preserves reranker order; it does not rerank or resort results.
         filtered = [
             result for result in results if result.rerank_score >= self.min_rerank_score
         ]
@@ -156,7 +158,7 @@ class ContextBuilder:
         results: list[RetrievalResult],
     ) -> list[dict]:
         """
-        Return unique sources for UI display.
+        Return unique file/page pairs for UI or citation display.
 
         Returns:
             [
@@ -169,6 +171,8 @@ class ContextBuilder:
 
         unique = {}
 
+        # Use file and page as the source identity so repeated chunks from the
+        # same page are represented once.
         for result in results:
             file_name = result.metadata.get(
                 "file_name", result.metadata.get("source", "unknown")

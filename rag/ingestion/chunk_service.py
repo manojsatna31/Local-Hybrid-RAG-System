@@ -8,36 +8,25 @@ ready for embedding and storage in ChromaDB.
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-from langchain_text_splitters import (
-    RecursiveCharacterTextSplitter,
-)
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
+logger = get_logger(__name__)
 
 
 class ChunkService:
     """
-    Chunking service.
+    Split LangChain documents into overlap-aware chunks with stable metadata.
 
-    Input:
-        List[Document]
-
-    Output:
-        List[Document]
+    Chunk overlap preserves local context across boundaries, while index and
+    chunk IDs allow retrieval results to be traced back to their source pages.
     """
 
     def __init__(self):
 
+        # Size and overlap are character-based values; overlap is bounded by
+        # the splitter implementation and should remain smaller than chunk size.
         self.chunk_size = int(os.getenv("RAG_CHUNK_SIZE", "1000"))
 
         self.chunk_overlap = int(os.getenv("RAG_CHUNK_OVERLAP", "200"))
@@ -70,11 +59,12 @@ class ChunkService:
 
         logger.info(f"Chunking {len(documents)} documents")
 
+        # Recursive splitting prefers natural boundaries and falls back to
+        # smaller character splits when no separator is available.
         chunks = self.text_splitter.split_documents(documents)
 
-        #
-        # Add chunk index
-        #
+        # Keep provenance and identity on every chunk. These fields are later
+        # persisted in Chroma metadata and used for sources and deduplication.
         for index, chunk in enumerate(chunks):
             source = chunk.metadata.get("source", "unknown")
             file_name = Path(source).name
@@ -85,12 +75,8 @@ class ChunkService:
                     "chunk_id": f"{file_name}_chunk_{index}",
                     "source_file": file_name,
                     "document_type": chunk.metadata.get("document_type", "unknown"),
-                    #                 "document_type":"pdf"
                 }
             )
-
-        #             chunk.metadata["chunk_index" ] = index
-        #             chunk.metadata[ "chunk_id" ] = f"chunk_{index}"
 
         logger.info(f"Created {len(chunks)} chunks")
 

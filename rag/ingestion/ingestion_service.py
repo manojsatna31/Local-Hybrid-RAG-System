@@ -1,129 +1,210 @@
 """
 Ingestion Service
 
-Responsible for building and updating the
-knowledge base from source documents.
+Responsible for:
+
+- Loading documents
+- Duplicate detection
+- Chunk generation
+- Chroma ingestion
+- Registry management
 """
 
-import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 from rag.ingestion.chunk_service import ChunkService
 from rag.ingestion.document_loader import DocumentLoader
 from rag.knowledgebase.chroma_repository import ChromaRepository
+from rag.metadata.document_hash import calculate_document_hash
+from rag.metadata.document_registry import DocumentRegistry
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
+logger = get_logger(__name__)
 
 
 class IngestionService:
     """
-    Document ingestion pipeline.
+    Orchestrate PDF loading, chunking, embedding-backed storage, and registry updates.
 
-    Flow:
-        Load Documents
-            ↓
-        Create Chunks
-            ↓
-        Store In Chroma
+    Dependencies are injectable for tests or alternate loaders/repositories.
     """
 
     def __init__(
         self,
-        document_loader: DocumentLoader | None = None,
-        chunk_service: ChunkService | None = None,
-        chroma_repository: ChromaRepository | None = None,
+        document_loader=None,
+        chunk_service=None,
+        chroma_repository=None,
     ):
+        # Construct defaults only when no implementation was injected.
         self.document_loader = document_loader or DocumentLoader()
 
         self.chunk_service = chunk_service or ChunkService()
 
         self.chroma_repository = chroma_repository or ChromaRepository()
 
-    def ingest_directory(self, directory: str) -> dict:
+        self.registry = DocumentRegistry()
+
+    # ==================================================
+    # Directory Ingestion
+    # ==================================================
+
+    def ingest_directory(
+        self,
+        directory: str,
+    ) -> dict:
         """
-        Load all documents from a directory
-        and store them in ChromaDB.
+        Ingest all PDFs in a folder.
 
-        Args:
-            directory: Directory containing PDFs.
-
-        Returns:
-            Statistics dictionary.
+        Duplicate files are skipped.
         """
-        logger.info(f"Starting ingestion from directory: {directory}")
 
-        documents = self.document_loader.load_directory(directory)
+        documents_processed = 0
+        chunks_created = 0
+        documents_skipped = 0
 
-        chunks = self.chunk_service.split_documents(documents)
-        logger.info(f"Total chunks created: {len(chunks)}")
+        pdf_files = sorted(Path(directory).rglob("*.pdf"))
 
-        self.chroma_repository.add_chunks(chunks)
+        logger.info(f"Found {len(pdf_files)} PDFs")
 
-        result = {
-            "documents": len(documents),
-            "chunks": len(chunks),
+        for pdf_file in pdf_files:
+            # Aggregate per-file status so a directory can report documents,
+            # chunks, and duplicates after all PDFs are attempted.
+            result = self.ingest_file(str(pdf_file))
+
+            documents_processed += result.get("documents", 0)
+
+            chunks_created += result.get("chunks", 0)
+
+            documents_skipped += result.get("skipped", 0)
+
+        final_result = {
+            "documents": documents_processed,
+            "chunks": chunks_created,
+            "skipped": documents_skipped,
         }
 
         logger.info(
-            f"Ingestion completed. "
-            f"Documents={result['documents']} "
-            f"Chunks={result['chunks']}"
+            "ingestion.complete file=%s chunks=%s",
+            [pdf.name for pdf in pdf_files],
+            chunks_created,
         )
 
-        return result
+        return final_result
 
-    def ingest_file(self, file_path: str) -> dict:
+    # ==================================================
+    # Single File Ingestion
+    # ==================================================
+
+    def ingest_file(
+        self,
+        file_path: str,
+    ) -> dict:
         """
-        Load a single document and store it.
+        Ingest a single PDF.
 
-        Args:
-            file_path: PDF file path.
-
-        Returns:
-            Statistics dictionary.
+        Performs duplicate checking
+        before indexing.
         """
-        logger.info(f"Starting ingestion for file: {file_path}")
 
-        document = self.document_loader.load_pdf(file_path)
+        file_name = Path(file_path).name
 
-        chunks = self.chunk_service.split_document(document)
+        logger.info(f"Ingesting file: {file_name}")
 
+        #
+        # Hash the original bytes so a duplicate is detected before loading or
+        # re-embedding pages.
+        #
+        document_hash = calculate_document_hash(file_path)
+
+        #
+        # Skip duplicate documents.
+        #
+        if self.registry.exists(document_hash):
+            logger.info(f"Skipping already indexed document: {file_name}")
+
+            return {
+                "documents": 0,
+                "chunks": 0,
+                "skipped": 1,
+            }
+
+        #
+        # Load document.
+        #
+        documents = self.document_loader.load_pdf(file_path)
+
+        #
+        # Add metadata.
+        #
+        for doc in documents:
+            doc.metadata["document_hash"] = document_hash
+
+            doc.metadata["file_name"] = file_name
+
+        #
+        # Create chunks.
+        #
+        chunks = self.chunk_service.split_documents(documents)
+
+        #
+        # Add hash metadata to chunks.
+        #
+        for chunk in chunks:
+            chunk.metadata["document_hash"] = document_hash
+
+            chunk.metadata["file_name"] = file_name
+
+        #
+        # Store in Chroma.
+        #
         self.chroma_repository.add_chunks(chunks)
 
-        result = {
+        #
+        # Register document.
+        #
+        self.registry.register_document(
+            file_name=file_name,
+            file_path=file_path,
+            document_hash=document_hash,
+            chunk_count=len(chunks),
+        )
+
+        logger.info(f"Indexed document {file_name} chunks={len(chunks)}")
+
+        return {
             "documents": 1,
             "chunks": len(chunks),
+            "skipped": 0,
         }
 
-        logger.info(f"File ingestion completed. Chunks={result['chunks']}")
-
-        return result
+    # ==================================================
+    # Full Rebuild
+    # ==================================================
 
     def rebuild_knowledge_base(
         self,
         directory: str,
     ) -> dict:
         """
-        Rebuild the entire knowledge base.
+        Full rebuild.
 
-        Args:
-            directory: Source document directory.
+        Clears:
+        - Chroma Collection
+        - Registry
 
-        Returns:
-            Statistics dictionary.
+        Then rebuilds from scratch.
         """
+
         logger.info("Rebuilding knowledge base")
 
+        #
+        # Clear vector store.
+        #
         self.chroma_repository.clear()
+
+        #
+        # Reset registry.
+        #
+        self.registry._save({"documents": []})
 
         return self.ingest_directory(directory)

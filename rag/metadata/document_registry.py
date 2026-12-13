@@ -27,10 +27,15 @@ logger = get_logger(__name__)
 
 class DocumentRegistry:
     """
-    Persistent document registry.
+    JSON-backed source of truth for which documents and chunks are indexed.
+
+    Registry entries are keyed in application logic by a stable document hash
+    or, where UI operations require it, by the document file name.
     """
 
     def __init__(self, registry_path: str = "rag/metadata/document_registry.json"):
+        # Resolve relative paths from the process working directory and create
+        # the parent directory before the first read or write.
         self.registry_path = Path(registry_path)
 
         self.registry_path.parent.mkdir(
@@ -39,6 +44,8 @@ class DocumentRegistry:
         )
 
         if not self.registry_path.exists():
+            # Initialize a valid empty registry so later query methods can rely
+            # on the "documents" collection being present.
             self._save({"documents": []})
 
     # ======================================================
@@ -47,28 +54,49 @@ class DocumentRegistry:
 
     def _load(self) -> dict:
         """
-        Load registry file.
+        Load the registry and recover to a known-good empty state.
+
+        Missing, empty, or unreadable JSON data is recreated automatically so
+        ingestion and UI queries do not fail due to a transient registry state.
         """
 
+        default_registry = {"documents": []}
+
         try:
-            with open(
-                self.registry_path,
-                "r",
-                encoding="utf-8",
-            ) as fp:
-                return json.load(fp)
+            # Handle deletion between initialization and this load.
+            if not self.registry_path.exists():
+                self._save(default_registry)
+
+                return default_registry
+
+            # A whitespace-only file is effectively empty and is not valid JSON.
+            content = self.registry_path.read_text(encoding="utf-8").strip()
+
+            if not content:
+                logger.warning("Registry file is empty. Creating a new registry.")
+
+                self._save(default_registry)
+
+                return default_registry
+
+            return json.loads(content)
 
         except Exception:
-            logger.exception("Failed to load registry.")
+            logger.exception("Registry corrupted. Recreating registry.")
 
-            return {"documents": []}
+            self._save(default_registry)
+
+            return default_registry
 
     def _save(
         self,
         data: dict,
     ) -> None:
         """
-        Save registry file.
+        Persist a complete registry snapshot using JSON formatting.
+
+        Callers load the file, modify the returned in-memory structure, and pass
+        that complete structure back here to avoid partial-entry writes.
         """
 
         with open(
@@ -91,7 +119,10 @@ class DocumentRegistry:
         document_hash: str,
     ) -> bool:
         """
-        Check if document hash is already indexed.
+        Return whether the hash identifies an already registered document.
+
+        This guards duplicate ingestion before a second set of vector chunks is
+        added to the knowledge base.
         """
 
         registry = self._load()
@@ -105,7 +136,7 @@ class DocumentRegistry:
         document_hash: str,
     ) -> dict | None:
         """
-        Find a document by hash.
+        Find the registry entry for a document hash, if present.
         """
 
         registry = self._load()
@@ -121,7 +152,9 @@ class DocumentRegistry:
         file_name: str,
     ) -> dict | None:
         """
-        Find a document by name.
+        Find the registry entry for an exact file name.
+
+        This lookup is primarily used by UI actions and reindex operations.
         """
 
         registry = self._load()
@@ -136,7 +169,7 @@ class DocumentRegistry:
         self,
     ) -> list[dict]:
         """
-        Return all indexed documents.
+        Return indexed documents sorted alphabetically for stable UI output.
         """
 
         registry = self._load()
@@ -168,12 +201,17 @@ class DocumentRegistry:
         chunk_count: int,
     ) -> None:
         """
-        Register a newly indexed document.
+        Add a newly indexed document unless that hash is already registered.
+
+        The UTC timestamp is stored without timezone suffix for a consistent,
+        JSON-friendly ISO-8601 value used in the existing registry format.
         """
 
         registry = self._load()
 
         if self.exists(document_hash):
+            # Registry hash checks prevent duplicate entries even if ingestion
+            # reaches this method more than once.
             logger.info(f"Document already registered: {file_name}")
 
             return
@@ -197,7 +235,7 @@ class DocumentRegistry:
         document_hash: str,
     ) -> bool:
         """
-        Remove document from registry.
+        Remove the entry matching a document hash and report whether it existed.
         """
 
         registry = self._load()

@@ -2,7 +2,11 @@
 # Local Hybrid RAG System
 
 > A local **Retrieval-Augmented Generation (RAG)** platform built on **Ollama, ChromaDB, Hybrid Retrieval (Vector Search + BM25)**, and **FlashRank Re-Ranking**, operating over a local document knowledge base.
->
+
+---
+![](asserts/Local-Hybrid-RAG-System.jpg)
+---
+
 > The system ingests PDF documents, converts them into semantically searchable chunks, stores embeddings in a persistent vector store, and retrieves the most relevant context before generating grounded answers.
 
 ---
@@ -39,12 +43,14 @@ The architecture combines multiple retrieval strategies to improve relevance and
   - [Embedding Service](#embedding_servicepy)
   - [Chroma Repository](#chroma_repositorypy)
   - [KB Manager](#kb_managerpy)
+  - [Document Registry](#document-registry)
 - [Hybrid Retriever](#hybrid-retriever)
 - [Re-Ranking](#flashrank-re-ranking)
 - [Context Building](#context-builder)
 - [Answer Generation](#answer-generation)
 - [Metadata Schema](#metadata-schema)
 - [Configuration](#configuration)
+- [Installation and First Run](#installation-and-first-run)
 - [Running the RAG Standalone](#running-the-rag-standalone)
 - [Adding New Documents](#adding-new-documents)
 - [Integration with the Main Application](#integration-with-the-main-application)
@@ -122,6 +128,15 @@ The architecture is intentionally modular so that ingestion, retrieval, re-ranki
 ## Project Structure
 
 ```text
+.
+├── .env
+├── requirements.txt
+├── rag_ui.py
+├── logging_setup.py
+├── knowledge/
+├── chroma_db/
+├── SETUP.md
+│
 rag/
 │
 ├── ingestion/
@@ -133,6 +148,10 @@ rag/
 ├── knowledgebase/
 │   ├── chroma_repository.py
 │   └── kb_manager.py
+│
+├── metadata/
+│   ├── document_hash.py
+│   └── document_registry.py
 │
 ├── retrieval/
 │   ├── retriever.py
@@ -151,7 +170,7 @@ rag/
 │
 ├── rag_service.py
 ├── test_rag.py
-└── rag_ui.py
+└── test_embedding.py
 ```
 
 ---
@@ -183,8 +202,10 @@ rag/
 
 | Variable | Default |
 |---|---|
-| `RAG_CHUNK_SIZE` | `600` |
-| `RAG_CHUNK_OVERLAP` | `150` |
+| `RAG_CHUNK_SIZE` | `1000` characters |
+| `RAG_CHUNK_OVERLAP` | `200` characters |
+
+The repository `.env` currently overrides these defaults to `600` and `150`.
 
 **Output:** Chunked documents
 
@@ -202,7 +223,7 @@ rag/
 | Variable | Value |
 |---|---|
 | `RAG_EMBEDDING_MODEL` | `nomic-embed-text` |
-| API Endpoint | `http://localhost:11434/api/embed` |
+| Ollama Host | `http://localhost:11434` |
 
 ---
 
@@ -235,9 +256,26 @@ rag/
 | Method | Description |
 |---|---|
 | `ensure_loaded()` | Load the KB if not already loaded |
-| `reload()` | Force a full reload |
+| `rebuild()` | Clear and rebuild the KB from source documents |
 | `status()` | Report current KB state |
 | `reset()` | Clear and reinitialize |
+
+---
+
+### Document Registry
+
+**Storage:** `rag/metadata/document_registry.json`
+
+The registry stores document file names, source paths, SHA-256 document hashes,
+chunk counts, and indexing timestamps. It is used to:
+
+- Prevent duplicate ingestion of unchanged files
+- Locate a document for reindexing or removal
+- Report document and chunk statistics
+- Remove only the chunks and registry entry associated with a selected document
+
+If the JSON file is missing, empty, or corrupted, the registry recreates an
+empty `{"documents": []}` registry at startup.
 
 ---
 
@@ -278,10 +316,14 @@ Combines vector and BM25 results using weighted score fusion:
 Deduplication runs **before** re-ranking, keyed on:
 
 ```
-(source, page, chunk_hash)
+(source, page, MD5(normalized_chunk_text))
 ```
 
 **Purpose:** Prevent multiple copies of the same chunk from reaching the re-ranker.
+
+The normalized text is lowercased and has surrounding/repeated whitespace
+collapsed before hashing. Document identity for ingestion and registry
+management uses SHA-256 over the original file bytes.
 
 ---
 
@@ -318,7 +360,7 @@ Best Results
 | Variable | Default |
 |---|---|
 | `RAG_MAX_CONTEXT_CHUNKS` | `5` |
-| `RAG_MIN_RERANK_SCORE` | `0.05` |
+| `RAG_MIN_RERANK_SCORE` | `0.20` |
 
 **Output:** An ordered set of `Document` objects supplied to the LLM as context.
 
@@ -361,11 +403,13 @@ Each stored chunk carries the following metadata:
 
 ```json
 {
-  "source": "...",
+  "source": "knowledge/document.pdf",
+  "file_name": "document.pdf",
+  "source_file": "document.pdf",
   "page": 4,
-  "chunk_id": "...",
+  "chunk_id": "document.pdf_chunk_10",
   "chunk_index": 10,
-  "source_path": "...",
+  "document_hash": "SHA-256 document file digest",
   "document_type": "pdf"
 }
 ```
@@ -380,6 +424,39 @@ Each stored chunk carries the following metadata:
 
 ## Configuration
 
+Create a `.env` file at the repository root. The following variables are
+recognized by the RAG modules:
+
+```dotenv
+BASE_URL=http://localhost:11434/v1
+API_KEY=ollama
+MODEL=llama3.1:latest
+RAG_TEMPERATURE=0.2
+
+OLLAMA_HOST=http://localhost:11434
+RAG_EMBEDDING_MODEL=nomic-embed-text
+
+RAG_DOCUMENTS_PATH=./knowledge
+RAG_CHROMA_PATH=./chroma_db
+RAG_COLLECTION_NAME=knowledge_base
+
+RAG_VECTOR_TOP_K=10
+RAG_BM25_TOP_K=10
+RAG_VECTOR_WEIGHT=0.7
+RAG_BM25_WEIGHT=0.3
+RAG_MIN_HYBRID_SCORE=0.20
+
+FLASHRANK_MODEL=ms-marco-MiniLM-L-12-v2
+RAG_MAX_CONTEXT_CHUNKS=5
+RAG_MIN_RERANK_SCORE=0.20
+
+RAG_CHUNK_SIZE=600
+RAG_CHUNK_OVERLAP=150
+
+LOG_LEVEL=INFO
+LOG_FILE=logs/agent.log
+```
+
 ### LLM
 
 | Variable | Value |
@@ -392,7 +469,7 @@ Each stored chunk carries the following metadata:
 
 | Variable | Value |
 |---|---|
-| `OLLAMA_BASE_URL` | `http://localhost:11434` |
+| `OLLAMA_HOST` | `http://localhost:11434` |
 | `RAG_EMBEDDING_MODEL` | `nomic-embed-text` |
 
 ### Knowledge Base
@@ -407,7 +484,6 @@ Each stored chunk carries the following metadata:
 
 | Variable | Value |
 |---|---|
-| `RAG_TOP_K` | `5` |
 | `RAG_VECTOR_TOP_K` | `10` |
 | `RAG_BM25_TOP_K` | `10` |
 | `RAG_VECTOR_WEIGHT` | `0.7` |
@@ -419,14 +495,47 @@ Each stored chunk carries the following metadata:
 | Variable | Value |
 |---|---|
 | `FLASHRANK_MODEL` | `ms-marco-MiniLM-L-12-v2` |
-| `RAG_MIN_RERANK_SCORE` | `0.05` |
+| `RAG_MIN_RERANK_SCORE` | `0.20` |
 
 ### Chunking
 
 | Variable | Value |
 |---|---|
-| `RAG_CHUNK_SIZE` | `600` |
-| `RAG_CHUNK_OVERLAP` | `150` |
+| `RAG_CHUNK_SIZE` | `1000` code default; `.env` example uses `600` |
+| `RAG_CHUNK_OVERLAP` | `200` code default; `.env` example uses `150` |
+
+### Logging
+
+| Variable | Default |
+|---|---|
+| `LOG_LEVEL` | `INFO` |
+| `LOG_FILE` | `logs/agent.log` |
+
+Application modules use a shared logging setup so ingestion, retrieval,
+generation, and UI operations write consistently to the configured log file.
+
+---
+
+## Installation and First Run
+
+Complete setup instructions are in [SETUP.md](./SETUP.md). The minimum local
+workflow is:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+
+ollama pull llama3.1:latest
+ollama pull nomic-embed-text
+
+mkdir knowledge
+streamlit run rag_ui.py
+```
+
+Place PDF files in `knowledge/` before starting. The Streamlit workbench can also
+upload PDF files and index them directly.
 
 ---
 
@@ -447,7 +556,7 @@ python -m rag.test_rag
 ### Streamlit Workbench
 
 ```bash
-streamlit run rag/rag_ui.py
+streamlit run rag_ui.py
 ```
 
 **Features**
@@ -545,7 +654,7 @@ send_messages.append(context)
 **Fix**
 
 ```env
-OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_HOST=http://localhost:11434
 ```
 
 ---

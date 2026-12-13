@@ -9,30 +9,21 @@ works with them.
 """
 
 import hashlib
-import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-from langchain_community.document_loaders import (
-    PyMuPDFLoader,
-)
+from langchain_pymupdf_layout import PyMuPDFLayoutLoader
 
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
+logger = get_logger(__name__)
 
 
 class DocumentLoader:
     """
-    Loads PDF documents and returns
-    LangChain Document objects.
+    Load PDFs into page-oriented LangChain Document objects.
+
+    Keeping PDF parsing here allows ingestion and chunking to operate on the
+    same LangChain document type regardless of the source loader.
     """
 
     def load_pdf(
@@ -48,7 +39,7 @@ class DocumentLoader:
 
         logger.info(f"Loading PDF: {file_path}")
 
-        loader = PyMuPDFLoader(file_path)
+        loader = PyMuPDFLayoutLoader(file_path=file_path)
 
         documents = loader.load()
 
@@ -78,6 +69,8 @@ class DocumentLoader:
 
         for pdf_file in pdf_files:
             try:
+                # Continue directory ingestion even if one PDF is malformed or
+                # unavailable; collect a summary instead of failing the batch.
                 pdf_documents = self.load_pdf(str(pdf_file))
 
                 documents.extend(pdf_documents)
@@ -102,6 +95,9 @@ class DocumentLoader:
 # ==========================================================
 # FILE HASHING
 # ==========================================================
+
+# These hash helpers remain in the loader module for compatibility. New ingestion
+# code should import document_hash utilities from rag.metadata.document_hash.
 
 
 def calculate_document_hash(

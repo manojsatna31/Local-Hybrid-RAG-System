@@ -5,29 +5,25 @@ Responsible for generating embeddings using Ollama.
 """
 
 import os
-from pathlib import Path
 
-from dotenv import load_dotenv
 from langchain_ollama import OllamaEmbeddings
 
-from logging_setup import get_logger, setup_logging
+from logging_setup import get_logger
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env", override=False)
-setup_logging(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    log_file=os.getenv("LOG_FILE", "logs/agent.log"),
-    project_root=PROJECT_ROOT,
-)
-logger = get_logger("agent-ui")
+logger = get_logger(__name__)
 
 
 class EmbeddingService:
     """
-    Wrapper around Ollama Embeddings.
+    Wrap Ollama embedding configuration for Chroma query and document vectors.
+
+    Query and batch methods intentionally remain separate because they serve
+    different stages: one vector for retrieval and vectors for indexed chunks.
     """
 
     def __init__(self):
+        # Environment overrides permit switching embedding models or Ollama hosts
+        # without changing repository or retriever code.
         self.model_name = os.getenv("RAG_EMBEDDING_MODEL", "nomic-embed-text")
 
         self.base_url = os.getenv("OLLAMA_HOST", "http://localhost:11434")
