@@ -66,7 +66,7 @@ No local GPU? Run Ollama in Google Colab and point `.env` at its public URL — 
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/` | Main browser UI (`/rag` serves `index-old.html`) |
+| `GET` | `/` | Main browser UI (`/rag` serves `index.html`) |
 | `GET` | `/status` | Knowledge-base status |
 | `GET` | `/documents` | Indexed document list |
 | `GET` | `/documents/stats` | Registry statistics |
@@ -138,31 +138,62 @@ curl -X POST http://127.0.0.1:8000/query \
 ```text
 .
 ├── .env.example          # environment variable template
-├── .gitignore
+├── .gitignore            # files excluded from version control
 ├── LICENSE
 ├── README.md
 ├── SETUP.md
+├── index.html            # browser UI served by FastAPI
+├── logging_setup.py      # shared application logging configuration
 ├── rag_fastapi.py        # FastAPI API
 ├── rag_ui.py             # Streamlit workbench
-├── index.html            # browser UI served by FastAPI
-├── logging_setup.py
-├── requirements.txt
-├── knowledge/            # source PDF knowledge base
+├── requirements.txt      # Python package dependencies
 ├── asserts/              # documentation diagrams and images
 ├── colabs/
-│   ├── colab-ollam.ipynb
-│   └── colab-ollam-guide.md
+│   ├── colab-ollam.ipynb      # notebook to run Ollama on a Google Colab GPU
+│   └── colab-ollam-guide.md   # setup instructions for the Colab notebook
+├── knowledge/            # source PDF knowledge base
+│   ├── Class-9-Ncert-Book-Science.pdf
+│   ├── Class-9-Ncert-Book-Social-Science.pdf
+│   ├── Class-10-Ncert-Book-Science.pdf
+│   ├── Class-10-Ncert-Book-Social-Science.pdf
+│   ├── Class-11-Ncert-Book-Chemistry.pdf
+│   └── Class-11-Ncert-Book-Physics.pdf
 └── rag/
     ├── __init__.py
+    ├── Help.txt
     ├── rag_service.py
     ├── test_embedding.py
     ├── test_rag.py
     ├── generation/       # answer generation
+    │   ├── __init__.py
+    │   └── answer_generator.py
     ├── ingestion/        # document loading, chunking, embeddings
+    │   ├── __init__.py
+    │   ├── chunk_service.py
+    │   ├── document_loader.py
+    │   ├── embedding_service.py
+    │   └── ingestion_service.py
     ├── knowledgebase/    # ChromaDB repository and KB manager
+    │   ├── __init__.py
+    │   ├── chroma_repository.py
+    │   └── kb_manager.py
     ├── metadata/         # document hashes and registry
+    │   ├── __init__.py
+    │   ├── document_hash.py
+    │   ├── document_registry.json
+    │   └── document_registry.py
     ├── model/            # document, chunk, and response types
+    │   ├── __init__.py
+    │   ├── chunk.py
+    │   ├── document.py
+    │   ├── rag_response.py
+    │   ├── retrieval_result.py
+    │   └── search_result.py
     └── retrieval/        # hybrid retrieval, reranking, context building
+        ├── __init__.py
+        ├── context_builder.py
+        ├── reranker.py
+        └── retriever.py
 ```
 
 ### Run the Colab notebook
