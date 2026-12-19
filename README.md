@@ -1,733 +1,213 @@
-
 # Local Hybrid RAG System
 
-> A local **Retrieval-Augmented Generation (RAG)** platform built on **Ollama, ChromaDB, Hybrid Retrieval (Vector Search + BM25)**, and **FlashRank Re-Ranking**, operating over a local document knowledge base.
+> A local **Retrieval-Augmented Generation (RAG)** platform built on **Ollama, ChromaDB, Hybrid Retrieval (Vector Search + BM25)**, and **FlashRank Re-Ranking** over your own PDF knowledge base.
 
----
-![](asserts/Local-Hybrid-RAG-System.jpg)
----
+![Local Hybrid RAG System](asserts/Local-Hybrid-RAG-System.jpg)
 
-> The system ingests PDF documents, converts them into semantically searchable chunks, stores embeddings in a persistent vector store, and retrieves the most relevant context before generating grounded answers.
+![RAG flow](asserts/RAG_Flow-Q-A.gif)
 
----
+**Start here:** [SETUP.md](./SETUP.md) for installation · [Colab Ollama guide](./colabs/colab-ollam-guide.md) to run Ollama on a free Colab GPU instead of locally
 
-![](asserts/RAG.gif)
+## What it does
 
----
+![What it does](asserts/what-it-does.png)
 
-The architecture combines multiple retrieval strategies to improve relevance and reduce hallucinations:
-
-- **Vector** Search identifies semantically similar content using embeddings.
-- **BM25** Search retrieves keyword and phrase-based matches.
-- Hybrid Retrieval merges both result sets to improve recall.
-- **FlashRank** Re-Ranking reorders candidates based on question relevance.
-- Context Builder constructs the final context supplied to the LLM.
-- Grounded Answer Generation produces responses using retrieved document evidence whenever relevant context exists.
-- General Knowledge Fallback automatically shifts to model knowledge when the knowledge base does not contain sufficient information.
-- Metadata-Aware Retrieval preserves source document, page, and chunk information for traceability and debugging.
-- Standalone and Integrated Operation allows the RAG engine to function independently or as part of a larger application that also includes MCP tools and direct LLM interaction.
-
-
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Key Features](#key-features)
-- [High-Level Architecture](#high-level-architecture)
-- [Project Structure](#project-structure)
-- [Component Details](#component-details)
-  - [Document Loader](#document_loaderpy)
-  - [Chunk Service](#chunk_servicepy)
-  - [Embedding Service](#embedding_servicepy)
-  - [Chroma Repository](#chroma_repositorypy)
-  - [KB Manager](#kb_managerpy)
-  - [Document Registry](#document-registry)
-- [Hybrid Retriever](#hybrid-retriever)
-- [Re-Ranking](#flashrank-re-ranking)
-- [Context Building](#context-builder)
-- [Answer Generation](#answer-generation)
-- [Metadata Schema](#metadata-schema)
-- [Configuration](#configuration)
-- [Installation and First Run](#installation-and-first-run)
-- [Running the RAG Standalone](#running-the-rag-standalone)
-- [Adding New Documents](#adding-new-documents)
-- [Integration with the Main Application](#integration-with-the-main-application)
-- [Troubleshooting](#troubleshooting)
-
----
-
-## Overview
-The RAG system transforms a collection of local PDF documents into a searchable knowledge base capable of answering natural language questions using document-grounded evidence
-
-The ingestion pipeline begins by loading PDF documents from a designated knowledge directory. Documents are parsed, split into overlapping chunks, enriched with metadata, converted into vector embeddings using Ollama embedding models, and stored in ChromaDB for persistent retrieval.
-During query execution, the system performs a multi-stage retrieval workflow:
-
-1. Generate an embedding for the user question.
-2. Execute semantic vector search against ChromaDB.
-3. Execute BM25 keyword search against the indexed chunks.
-4. Merge and deduplicate retrieval candidates.
-5. Apply weighted hybrid scoring.
-6. Re-rank candidates using FlashRank.
-7. Filter low-quality results.
-8. Build a context package from the highest-ranked chunks.
-9. Generate a grounded answer using the selected LLM.
-10. Return associated source metadata for explainability.
-To improve reliability, the system includes:
-
-- Hybrid retrieval fusion.
-- Deduplication of overlapping results.
-- Re-ranking based on actual question relevance.
-- Configurable score thresholds.
-- Context-size controls.
-- Source tracking and debugging support.
-- Persistent vector storage.
-- Knowledge-base reload capability.
-- Interactive testing via console and Streamlit workbench.
-The architecture is intentionally modular so that ingestion, retrieval, re-ranking, context construction, and answer generation can evolve independently without affecting the overall workflow.
-
-
-    | Layer | Technology |
-    |---|---|
-    | LLM Runtime | [Ollama](https://ollama.com) |
-    | Vector Store | [ChromaDB](https://www.trychroma.com) |
-    | Retrieval | Hybrid: Vector + BM25 |
-    | Re-ranking | FlashRank |
-    | Knowledge Source | Local PDF documents |
-
-
----
-
-## Key Features
-
-![](asserts/RAG-Key-Features.png)
-
----
-
-## High-Level Architecture
-
-### High-Level Architecture Diagram
-
-![](/asserts/RAG-High-Level-Architecture-Diagram.png)
-
-
-
-### Knowledge Base Build Pipeline
-
-
-![](/asserts/RAG-Knowledge-Base-Build-Pipeline.png)
-
-
-### Query And Retrival Flow
-
-![](/asserts/RAG-Query-And-Retrival-Flow.png)
-
----
-
-## Project Structure
-
-```text
-.
-├── .env
-├── requirements.txt
-├── rag_ui.py
-├── logging_setup.py
-├── knowledge/
-├── chroma_db/
-├── SETUP.md
-│
-rag/
-│
-├── ingestion/
-│   ├── document_loader.py
-│   ├── chunk_service.py
-│   ├── embedding_service.py
-│   └── ingestion_service.py
-│
-├── knowledgebase/
-│   ├── chroma_repository.py
-│   └── kb_manager.py
-│
-├── metadata/
-│   ├── document_hash.py
-│   └── document_registry.py
-│
-├── retrieval/
-│   ├── retriever.py
-│   ├── reranker.py
-│   └── context_builder.py
-│
-├── generation/
-│   └── answer_generator.py
-│
-├── model/
-│   ├── document.py
-│   ├── chunk.py
-│   ├── retrieval_result.py
-│   ├── search_result.py
-│   └── rag_response.py
-│
-├── rag_service.py
-├── test_rag.py
-└── test_embedding.py
-```
-
----
-
-## Component Details
-
-### `document_loader.py`
-
-**Responsibilities**
-
-- Discover PDF files
-- Load PDF content
-- Preserve metadata
-
-**Loader:** `PyMuPDFLoader`
-**Output:** LangChain `Document` objects
-
----
-
-### `chunk_service.py`
-
-**Responsibilities**
-
-- Split documents into chunks
-- Generate chunk metadata
-- Preserve page information
-
-**Configuration**
-
-| Variable | Default |
+| Layer | Technology |
 |---|---|
-| `RAG_CHUNK_SIZE` | `1000` characters |
-| `RAG_CHUNK_OVERLAP` | `200` characters |
+| LLM runtime | [Ollama](https://ollama.com) — `llama3.1:latest` by default |
+| Embeddings | `nomic-embed-text` via Ollama |
+| Vector store | [ChromaDB](https://www.trychroma.com), persisted in `chroma_db/` |
+| Retrieval | Hybrid: vector search (semantic) + BM25 (keyword) |
+| Re-ranking | FlashRank `ms-marco-MiniLM-L-12-v2` |
+| Interfaces | FastAPI + web UI, Streamlit workbench, console |
 
-The repository `.env` currently overrides these defaults to `600` and `150`.
+## How a question is answered
 
-**Output:** Chunked documents
+![](asserts/How-A-Question-Is-Answered.png)
 
----
 
-### `embedding_service.py`
 
-**Responsibilities**
 
-- Generate embeddings
-- Connect to Ollama
+![RAG capabilities](asserts/RAG-Capabilities.jpg)
 
-**Configuration**
+<details>
+<summary><b><strong> Quick start</strong></b></summary>
 
-| Variable | Value |
-|---|---|
-| `RAG_EMBEDDING_MODEL` | `nomic-embed-text` |
-| Ollama Host | `http://localhost:11434` |
-
----
-
-### `chroma_repository.py`
-
-**Responsibilities**
-
-- Store chunks
-- Load the knowledge base
-- Perform similarity search
-- Manage collections
-
-**Configuration**
-
-| Variable | Default |
-|---|---|
-| `RAG_CHROMA_PATH` | `./chroma_db` |
-| `RAG_COLLECTION_NAME` | `knowledge_base` |
-
----
-
-### `kb_manager.py`
-
-**Responsibilities**
-
-- Manage the knowledge base lifecycle
-
-**Methods**
-
-| Method | Description |
-|---|---|
-| `ensure_loaded()` | Load the KB if not already loaded |
-| `rebuild()` | Clear and rebuild the KB from source documents |
-| `status()` | Report current KB state |
-| `reset()` | Clear and reinitialize |
-
----
-
-### Document Registry
-
-**Storage:** `rag/metadata/document_registry.json`
-
-The registry stores document file names, source paths, SHA-256 document hashes,
-chunk counts, and indexing timestamps. It is used to:
-
-- Prevent duplicate ingestion of unchanged files
-- Locate a document for reindexing or removal
-- Report document and chunk statistics
-- Remove only the chunks and registry entry associated with a selected document
-
-If the JSON file is missing, empty, or corrupted, the registry recreates an
-empty `{"documents": []}` registry at startup.
-
----
-
-## Hybrid Retriever
-
-### Vector Search
-
-**Stack:** ChromaDB + `nomic-embed-text`
-
-**Purpose:** Semantic similarity — matches concepts even when the exact words differ.
-
-> **Example**
-> *Question:* "Why should magnesium ribbon be cleaned?"
-> Returns conceptually related passages, regardless of exact lexical overlap.
-
-### BM25 Search
-
-**Library:** [`rank-bm25`](https://github.com/dorianbrown/rank_bm25)
-
-**Purpose:** Keyword matching — useful for:
-
-- Class names
-- Error codes
-- Domain keywords
-- Acronyms
-
-### Hybrid Merge
-
-Combines vector and BM25 results using weighted score fusion:
-
-| Variable | Default |
-|---|---|
-| `RAG_VECTOR_WEIGHT` | `0.7` |
-| `RAG_BM25_WEIGHT` | `0.3` |
-
-### Deduplication
-
-Deduplication runs **before** re-ranking, keyed on:
-
-```
-(source, page, MD5(normalized_chunk_text))
-```
-
-**Purpose:** Prevent multiple copies of the same chunk from reaching the re-ranker.
-
-The normalized text is lowercased and has surrounding/repeated whitespace
-collapsed before hashing. Document identity for ingestion and registry
-management uses SHA-256 over the original file bytes.
-
----
-
-## FlashRank Re-Ranking
-
-**Purpose:** Improve the precision of the candidate set before context assembly.
-
-**Pipeline**
-
-```text
-Hybrid Results
-      │
-      ▼
-  FlashRank
-      │
-      ▼
-Best Results
-```
-
-**Model:** `ms-marco-MiniLM-L-12-v2` (`FLASHRANK_MODEL`)
-
----
-
-## Context Builder
-
-**Responsibilities**
-
-- Filter results by threshold
-- Enforce top-N limits
-- Assemble the final context payload
-
-**Configuration**
-
-| Variable | Default |
-|---|---|
-| `RAG_MAX_CONTEXT_CHUNKS` | `5` |
-| `RAG_MIN_RERANK_SCORE` | `0.20` |
-
-**Output:** An ordered set of `Document` objects supplied to the LLM as context.
-
----
-
-## Answer Generation
-
-Uses the OpenAI-compatible Ollama endpoint:
-
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url=BASE_URL,
-    api_key=API_KEY,
-)
-```
-
-**Model:** `llama3.1:latest` (`MODEL`)
-
-**Supports**
-
-- Grounded answers (context-constrained)
-- General-knowledge answers
-- Graceful fallback responses
-
-### Fallback Logic
-
-> **Scenario**
-> *Question:* "Who is Sachin Tendulkar?"
-> *Knowledge base:* NCERT Science
->
-> **Result:** No relevant context found → the system automatically falls back to **general LLM knowledge**.
-
----
-
-## Metadata Schema
-
-Each stored chunk carries the following metadata:
-
-```json
-{
-  "source": "knowledge/document.pdf",
-  "file_name": "document.pdf",
-  "source_file": "document.pdf",
-  "page": 4,
-  "chunk_id": "document.pdf_chunk_10",
-  "chunk_index": 10,
-  "document_hash": "SHA-256 document file digest",
-  "document_type": "pdf"
-}
-```
-
-**Used for**
-
-- Source citations
-- Debugging
-- Traceability
-
----
-
-## Configuration
-
-Create a `.env` file at the repository root. The following variables are
-recognized by the RAG modules:
-
-```dotenv
-BASE_URL=http://localhost:11434/v1
-API_KEY=ollama
-MODEL=llama3.1:latest
-RAG_TEMPERATURE=0.2
-
-OLLAMA_HOST=http://localhost:11434
-RAG_EMBEDDING_MODEL=nomic-embed-text
-
-RAG_DOCUMENTS_PATH=./knowledge
-RAG_CHROMA_PATH=./chroma_db
-RAG_COLLECTION_NAME=knowledge_base
-
-RAG_VECTOR_TOP_K=10
-RAG_BM25_TOP_K=10
-RAG_VECTOR_WEIGHT=0.7
-RAG_BM25_WEIGHT=0.3
-RAG_MIN_HYBRID_SCORE=0.20
-
-FLASHRANK_MODEL=ms-marco-MiniLM-L-12-v2
-RAG_MAX_CONTEXT_CHUNKS=5
-RAG_MIN_RERANK_SCORE=0.20
-
-RAG_CHUNK_SIZE=600
-RAG_CHUNK_OVERLAP=150
-
-LOG_LEVEL=INFO
-LOG_FILE=logs/agent.log
-```
-
-### LLM
-
-| Variable | Value |
-|---|---|
-| `BASE_URL` | `http://localhost:11434/v1` |
-| `API_KEY` | `ollama` |
-| `MODEL` | `llama3.1:latest` |
-
-### Embeddings
-
-| Variable | Value |
-|---|---|
-| `OLLAMA_HOST` | `http://localhost:11434` |
-| `RAG_EMBEDDING_MODEL` | `nomic-embed-text` |
-
-### Knowledge Base
-
-| Variable | Value |
-|---|---|
-| `RAG_DOCUMENTS_PATH` | `./knowledge` |
-| `RAG_CHROMA_PATH` | `./chroma_db` |
-| `RAG_COLLECTION_NAME` | `knowledge_base` |
-
-### Retrieval
-
-| Variable | Value |
-|---|---|
-| `RAG_VECTOR_TOP_K` | `10` |
-| `RAG_BM25_TOP_K` | `10` |
-| `RAG_VECTOR_WEIGHT` | `0.7` |
-| `RAG_BM25_WEIGHT` | `0.3` |
-| `RAG_MIN_HYBRID_SCORE` | `0.20` |
-
-### Re-Ranking
-
-| Variable | Value |
-|---|---|
-| `FLASHRANK_MODEL` | `ms-marco-MiniLM-L-12-v2` |
-| `RAG_MIN_RERANK_SCORE` | `0.20` |
-
-### Chunking
-
-| Variable | Value |
-|---|---|
-| `RAG_CHUNK_SIZE` | `1000` code default; `.env` example uses `600` |
-| `RAG_CHUNK_OVERLAP` | `200` code default; `.env` example uses `150` |
-
-### Logging
-
-| Variable | Default |
-|---|---|
-| `LOG_LEVEL` | `INFO` |
-| `LOG_FILE` | `logs/agent.log` |
-
-Application modules use a shared logging setup so ingestion, retrieval,
-generation, and UI operations write consistently to the configured log file.
-
----
-
-## Installation and First Run
-
-Complete setup instructions are in [SETUP.md](./SETUP.md). The minimum local
-workflow is:
+Full step-by-step instructions, verification checks, and troubleshooting are in **[SETUP.md](./SETUP.md)**. The short version:
 
 ```bash
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-
 ollama pull llama3.1:latest
 ollama pull nomic-embed-text
 
-mkdir knowledge
-streamlit run rag_ui.py
+python -m venv .venv          # then activate it (see SETUP.md)
+python -m pip install -r requirements.txt
+cp .env.example .env          # Windows: Copy-Item .env.example .env
+
+# put PDFs in knowledge/, then run one interface:
+python rag_fastapi.py         # web UI + API → http://127.0.0.1:8000
+# or: streamlit run rag_ui.py
+# or: python -m rag.test_rag
 ```
 
-Place PDF files in `knowledge/` before starting. The Streamlit workbench can also
-upload PDF files and index them directly.
+No local GPU? Run Ollama in Google Colab and point `.env` at its public URL — see the [Colab guide](./colabs/colab-ollam-guide.md).
 
----
+## Interfaces
 
-## Running the RAG Standalone
+| Interface | Command | Use it for |
+|---|---|---|
+| **FastAPI + web UI** | `python rag_fastapi.py` | Normal use: ask questions, upload/reindex/delete PDFs, browse indexed documents at <http://127.0.0.1:8000> |
+| **Streamlit workbench** | `streamlit run rag_ui.py` | Debugging retrieval: vector/BM25/merged/re-ranked counts, scores, timings, final context, downloadable answer/sources |
+| **Console** | `python -m rag.test_rag` | Quick terminal test; type `q` to exit |
 
-### Console Mode
+<details>
+<summary><b>FastAPI endpoints</b></summary>
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/` | Main browser UI (`/rag` serves `index-old.html`) |
+| `GET` | `/status` | Knowledge-base status |
+| `GET` | `/documents` | Indexed document list |
+| `GET` | `/documents/stats` | Registry statistics |
+| `POST` | `/documents/upload` | Upload and index a PDF |
+| `POST` | `/documents/{name}/reindex` | Reindex one document |
+| `DELETE` | `/documents/{name}?delete_file=true` | Remove index entry, optionally the PDF |
+| `POST` | `/reload` | Rebuild/reload the knowledge base |
+| `POST` | `/query` | Run a complete query |
+| `POST` | `/query/stream` | Stream stages and the final result |
 
 ```bash
-python -m rag.test_rag
+curl -X POST http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the main topic of the documents?"}'
 ```
 
-**Features**
+</details>
+</details>
 
-- Ask questions interactively
-- View source citations
-- Inspect retrieval scores
+## Architecture
 
-### Streamlit Workbench
+![High-level architecture](asserts/RAG-High-Level-Architecture-Diagram.png)
 
-```bash
-streamlit run rag_ui.py
-```
+| Stage | Modules | Responsibility |
+|---|---|---|
+| Ingestion | `rag/ingestion/` — `document_loader`, `chunk_service`, `embedding_service`, `ingestion_service` | Discover PDFs (`PyMuPDFLoader`), split into overlapping chunks (`.env`: 600 chars / 150 overlap), embed via Ollama |
+| Knowledge base | `rag/knowledgebase/` — `chroma_repository`, `kb_manager` | Persist/search ChromaDB collection; load, rebuild, reset, and report KB status |
+| Metadata | `rag/metadata/` — `document_hash`, `document_registry` | SHA-256 file hashes in `document_registry.json`; skip unchanged files, support per-document reindex/delete and stats |
+| Retrieval | `rag/retrieval/` — `retriever`, `reranker`, `context_builder` | Hybrid vector + BM25 search, deduplication on `(source, page, MD5(normalized text))`, FlashRank re-ranking, threshold + top-N context assembly |
+| Generation | `rag/generation/answer_generator` | Grounded or general-knowledge answer via Ollama's OpenAI-compatible endpoint (`BASE_URL`) |
+| Orchestration | `rag/rag_service.py` | Single entry point used by both UIs and by the main application |
 
-**Features**
+>Each chunk carries `source`, `file_name`, `page`, `chunk_id`, `chunk_index`, `document_hash`, and `document_type` metadata — used for citations, debugging, and traceability.
 
-- Upload PDFs
-- Ask questions
-- View retrieval steps
-- Inspect sources
-- Debug retrieval
+<details>
+<summary><b>All architecture diagrams</b> (build pipeline, query flow, C4 views)</summary>
 
----
+### Knowledge base build pipeline
+![Knowledge base build pipeline](asserts/RAG-Knowledge-Base-Build-Pipeline.png)
 
-## Adding New Documents
+### Query and retrieval flow
+![Query and retrieval flow](asserts/RAG-Query-And-Retrival-Flow.png)
 
-### Method 1 — Filesystem Drop
+### Diagram 1 — System context (C4 Level 1)
+![C4 Level 1](asserts/C4%20Level%201.png)
 
-1. Copy PDFs into the `knowledge/` directory:
+### Diagram 2 — Container / component (master view)
+![Master view](asserts/Master-View.png)
 
-   ```text
-   knowledge/
-   ├── SpringBoot.pdf
-   ├── Java17.pdf
-   └── Microservices.pdf
-   ```
+### Diagram 3 — Query sequence (end-to-end)
+![Query sequence](asserts/Query-Sequence-End‑to‑End.png)
 
-2. Reload the knowledge base:
+### Diagram 4 — Ingestion pipeline
+![Ingestion pipeline](asserts/Ingestion-Pipeline.png)
 
-   ```python
-   rag.reload()
-   ```
+### Diagram 5 — Hybrid retriever internals
+![Hybrid retriever internals](asserts/Hybrid-Retriever-Internals.png)
 
-### Method 2 — Streamlit Upload
+### Diagram 6 — Integration with the main application
+![Integration](asserts/Integration-with-the-Main-Application.png)
+
+### Diagram 7 — Deployment view
+![Deployment view](asserts/Deployment-View.png)
+
+</details>
+
+## Project structure
 
 ```text
-Upload PDF
-     │
-     ▼
-Save to knowledge/
-     │
-     ▼
-Reload KB
+.
+├── .env.example          # environment variable template
+├── .gitignore
+├── LICENSE
+├── README.md
+├── SETUP.md
+├── rag_fastapi.py        # FastAPI API
+├── rag_ui.py             # Streamlit workbench
+├── index.html            # browser UI served by FastAPI
+├── logging_setup.py
+├── requirements.txt
+├── knowledge/            # source PDF knowledge base
+├── asserts/              # documentation diagrams and images
+├── colabs/
+│   ├── colab-ollam.ipynb
+│   └── colab-ollam-guide.md
+└── rag/
+    ├── __init__.py
+    ├── rag_service.py
+    ├── test_embedding.py
+    ├── test_rag.py
+    ├── generation/       # answer generation
+    ├── ingestion/        # document loading, chunking, embeddings
+    ├── knowledgebase/    # ChromaDB repository and KB manager
+    ├── metadata/         # document hashes and registry
+    ├── model/            # document, chunk, and response types
+    └── retrieval/        # hybrid retrieval, reranking, context building
 ```
 
----
+### Run the Colab notebook
 
-## Integration with the Main Application
+1. Upload [`colabs/colab-ollam.ipynb`](./colabs/colab-ollam.ipynb) to [Google Colab](https://colab.research.google.com).
+2. Select **Runtime → Change runtime type → GPU**.
+3. Run the notebook cells from top to bottom, then use the generated `PUBLIC_URL` in your `.env`.
 
-### Application Flow
+See the [Colab guide](./colabs/colab-ollam-guide.md) for detailed steps and troubleshooting.
+
+## Configuration
+
+All settings live in `.env`; defaults work for a standard local Ollama install. The variables you are most likely to change:
+
+| Variable | Default | Change it when |
+|---|---|---|
+| `MODEL` | `llama3.1:latest` | Using a different chat model (pull it first) |
+| `BASE_URL` | `http://localhost:11434/v1` | Ollama runs elsewhere, e.g. Colab: `<PUBLIC_URL>/v1` |
+| `OLLAMA_HOST` | `http://localhost:11434` | Same as above, **without** `/v1`: `<PUBLIC_URL>` |
+| `RAG_EMBEDDING_MODEL` | `nomic-embed-text` | Changing embeddings (requires rebuilding the KB) |
+| `RAG_CHUNK_SIZE` / `RAG_CHUNK_OVERLAP` | `600` / `150` | Tuning chunking (requires rebuilding the KB) |
+
+Retrieval weights, top-K, score thresholds, FlashRank model, paths, and logging are documented with the full `.env` example in [SETUP.md](./SETUP.md#step-4--configure-env).
+
+## Managing documents
+
+- **Filesystem:** copy PDFs into `knowledge/`, then reload from the UI or `rag.reload()`.
+- **Upload:** use either UI — the PDF is saved to `knowledge/` and indexed.
+- **Reindex/delete one document:** use the web UI (or the API endpoints above); only that document's chunks and registry entry are touched.
+- **Full rebuild:** reload action in the UI, or stop the app and delete `chroma_db/`.
+
+## Integration with the main application
+
+The RAG engine also runs inside the larger agent application, where retrieval is one stage before MCP tools and the LLM:
 
 ```text
-User Question
-      │
-      ▼
-RAG Retrieval
-      │
-      ▼
-MCP Tool Check
-      │
-      ▼
-LLM
-      │
-      ▼
-Final Response
+User question → RAG retrieval → MCP tool check → LLM → final response
 ```
-
-### Current Integration
-
-Retrieve context and sources:
 
 ```python
 context, sources = rag.retrieve_context(question)
+send_messages.append(context)   # inject before the final LLM call
 ```
 
-Inject the context into the message list **before** the final LLM call:
+## Documentation
 
-```python
-send_messages.append(context)
-```
-
----
-
-## Troubleshooting
-
-### Embedding Error
-
-**Symptom**
-
-```text
-/v1/api/embed
-404
-```
-
-**Cause:** Incorrect Ollama base URL.
-
-**Fix**
-
-```env
-OLLAMA_HOST=http://localhost:11434
-```
-
----
-
-### No Relevant Context Found
-
-**Cause:** The question is not covered by the knowledge base.
-
-**Result:** The system enters **General Knowledge Mode** and answers from the LLM's pretrained knowledge.
-
----
-
-### Low Quality Answers
-
-1. Open the **Retrieval Debug** panel in `rag_ui.py`.
-2. Inspect for:
-   - Wrong chunks retrieved
-   - Missing chunks
-   - Low re-rank scores
-
----
-
-## 📊 Diagram 1 — System Context (C4 Level 1)
-Shows who uses the system and which external services it depends on.
-
-![](/asserts/C4%20Level%201.png)
-
-## 📊 Diagram 2 — Container / Component Diagram (Master View)
-The complete internal structure of the RAG package and its external dependencies.
-
-![](/asserts/Master-View.png)
-
-## 📊 Diagram 3 — Query Sequence (End‑to‑End)
-The exact runtime ordering of a single user query — ideal for onboarding and debugging.
-
-![](/asserts/Query-Sequence-End‑to‑End.png)
-
-## 📊 Diagram 4 — Ingestion Pipeline
-How a PDF becomes searchable chunks in ChromaDB.
-![](/asserts/Ingestion-Pipeline.png)
-
-## 📊 Diagram 5 — Hybrid Retriever Internals
-The algorithm inside retriever.py + reranker.py + context_builder.py.
-
-![](/asserts/Hybrid-Retriever-Internals.png)
-
-## 📊 Diagram 6 — Integration with the Main Application
-How the RAG service plugs into the Agent UI (including MCP tool check).
-
-![](/asserts/Integration-with-the-Main-Application.png)
-
-## 📊 Diagram 7 — Deployment View
-What runs where on the developer / user machine.
-
-![](/asserts/Deployment-View.png)
-
-
----
-
-
-flowchart LR
-    subgraph HOST["Local Machine"]
-        UI["Agent UI / Streamlit"]
-        RAGP["RAG Package"]
-        PDF["knowledge/"]
-        DB[("chroma_db/")]
-        ENV[".env"]
-        LLM["Chat Model llama3.1"]
-        EMB["Embed Model nomic-embed-text"]
-    end
-    UI --> RAGP
-    RAGP --> PDF
-    RAGP --> DB
-    RAGP -->|HTTP :11434| LLM
-    RAGP -->|HTTP :11434| EMB
-    ENV -.-> RAGP
+| Document | Covers |
+|---|---|
+| [SETUP.md](./SETUP.md) | Install, configure, run, verify, troubleshoot |
+| [colabs/colab-ollam-guide.md](./colabs/colab-ollam-guide.md) | Run Ollama on Colab GPU + Cloudflare Tunnel, connect this app to it |

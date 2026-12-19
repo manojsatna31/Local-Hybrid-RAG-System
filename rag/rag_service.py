@@ -21,6 +21,7 @@ Context Builder
 Answer Generator
 """
 
+import os
 from typing import Any, cast
 
 from logging_setup import get_logger
@@ -56,6 +57,7 @@ class RAGService:
         self.context_builder = ContextBuilder()
 
         self.answer_generator = AnswerGenerator()
+        self.model = os.getenv("MODEL", "llama3.1:latest")
 
     # --------------------------------------------------
     # Compatibility APIs
@@ -68,6 +70,15 @@ class RAGService:
     @property
     def doc_count(self) -> int:
         return self.kb_manager.chunk_count
+
+    def configure_model(self, model: str) -> None:
+        """
+        Configure the LLM model used for generation.
+
+        Args:
+            model: Model name
+        """
+        self.answer_generator.model = model
 
     def ensure_loaded(self) -> bool:
         """
@@ -122,6 +133,29 @@ class RAGService:
         return self.reranker.rerank(
             query=query,
             results=retrieval_results,
+        )
+
+    def generate_answer(self, question: str, context: str, reranked_results: list) -> RagResponse:
+        """
+        Generate answer using the provided context.
+
+        Args:
+            question: User question
+            context: Context from KB
+            reranked_results: List of reranked retrieval results
+
+        Returns:
+            Generated answer
+        """
+
+        answer = self.answer_generator.generate(
+            question=question,
+            context=context,
+        )
+        return RagResponse(
+            question=question,
+            answer=answer.strip() if answer else "",
+            sources=cast(list[Any], reranked_results),
         )
 
     # --------------------------------------------------
