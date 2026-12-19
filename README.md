@@ -12,6 +12,8 @@
 
 ![What it does](asserts/What-It-Does.png)
 
+
+
 | Layer | Technology |
 |---|---|
 | LLM runtime | [Ollama](https://ollama.com) — `llama3.1:latest` by default |
