@@ -10,7 +10,7 @@
 
 ## What it does
 
-![What it does](asserts/what-it-does.png)
+![What it does](asserts/What-It-Does.png)
 
 | Layer | Technology |
 |---|---|
