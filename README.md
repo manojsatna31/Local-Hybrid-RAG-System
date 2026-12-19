@@ -2,16 +2,34 @@
 
 > A local **Retrieval-Augmented Generation (RAG)** platform built on **Ollama, ChromaDB, Hybrid Retrieval (Vector Search + BM25)**, and **FlashRank Re-Ranking** over your own PDF knowledge base.
 
+---
+
 ![Local Hybrid RAG System](asserts/Local-Hybrid-RAG-System.jpg)
+
+---
 
 ![RAG flow](asserts/RAG_Flow-Q-A.gif)
 
-**Start here:** [SETUP.md](./SETUP.md) for installation · [Colab Ollama guide](./colabs/colab-ollam-guide.md) to run Ollama on a free Colab GPU instead of locally
 
+
+---
+
+![RAG capabilities](asserts/RAG-Capabilities.jpg)
+
+---
 ## What it does
 
 ![What it does](asserts/What-It-Does.png)
 
+---
+
+## How a question is answered
+
+![](asserts/How-A-Question-Is-Answered.png)
+
+---
+
+**Start here:** [SETUP.md](./SETUP.md) for installation · [Colab Ollama guide](./colabs/colab-ollam-guide.md) to run Ollama on a free Colab GPU instead of locally
 
 
 | Layer | Technology |
@@ -23,17 +41,91 @@
 | Re-ranking | FlashRank `ms-marco-MiniLM-L-12-v2` |
 | Interfaces | FastAPI + web UI, Streamlit workbench, console |
 
-## How a question is answered
 
-![](asserts/How-A-Question-Is-Answered.png)
+---
+
+## Architecture
+
+![High-level architecture](asserts/RAG-High-Level-Architecture-Diagram.png)
+
+
+---
+
+### Knowledge Base Generation Pipeline
+![Knowledge base build pipeline](asserts/RAG-Knowledge-Base-Build-Pipeline.png)
+
+This phase prepares and indexes your raw content before any user query arrives, ensuring retrieval is fast, accurate, and ready for hybrid search.
+
+* **Step 1 — Your Knowledge Base → Chunking (*Chunking method?*) → Documents**
+    * **What it does:** Raw source materials (books, PDFs, manuals, articles, or internal files) are split into smaller, self-contained **Documents** (chunks) using a chosen chunking strategy (such as fixed-size, recursive, semantic, or structure/heading-aware splitting). Choosing the right chunking method balances preserving enough surrounding context against keeping chunks focused on a single idea.
+    * **How it helps the next step:** Clean, appropriately sized chunks prevent noisy or oversized passages from diluting semantic meaning and keep retrieved units compact enough to fit comfortably into downstream ranking and LLM context windows.
+
+* **Step 2 — Embed Documents (*Choice of embeddings?*) → Embedding Model → Embed Documents**
+    * **What it does:** Each text chunk is passed through an **Embedding model** (selected based on domain fit, language support, and dimensionality/latency trade-offs) to generate a dense numerical vector representation capturing the chunk's semantic meaning.
+    * **How it helps the next step:** Converting text into dense vectors makes it possible to measure conceptual similarity mathematically rather than relying only on exact word matches.
+
+* **Step 3 — Knowledge Base (*Vector DB & BM25 Index*)**
+    * **What it does:** The generated embeddings, chunk text, and metadata are stored in a **Vector Database** for semantic similarity search, while the chunk text is simultaneously indexed in a **Document Text Index (BM25)** for lexical/keyword search.
+    * **How it helps the next step:** Maintaining both indexes side by side gives the production retriever two complementary search signals—semantic meaning from the Vector Database and exact term/keyword matching from the BM25 index.
+
+---
+
+### Retrieval Process - Build Context from Knowledge Base → LLM → Answer
+![Query and retrieval flow](asserts/RAG-Query-And-Retrival-Flow.png)
+This phase runs at query time and is divided into **1. Retriever (Hybrid Search & Re-ranking)** and **2. Reader & Generation**.
+
+### Stage 1: Retriever (Hybrid Search & Re-ranking)
+
+* **User Query → Step 1: Embedding Model (*Embed user query*) → Vector Search (*Query Vector Database*)**
+    * **What it does:** The incoming **User Query** is converted into a query vector using the **Embedding model** and used to query the **Vector Database** (**Vector Search**), retrieving chunks whose vectors are closest in semantic space—even when phrasing or synonyms differ from the source text.
+    * **How it helps the next step:** It surfaces conceptually relevant candidates that pure keyword search might miss, providing the semantic half of the hybrid retrieval pool.
+
+* **User Query → Step 2: BM25 Search (*Keyword Match* → *Query Document text index*)**
+    * **What it does:** In parallel, the **User Query** is matched against the **Document text index** using **BM25 Search**, ranking chunks by exact term frequency, inverse document frequency, and document length normalization.
+    * **How it helps the next step:** It captures exact keywords, identifiers, codes, names, or specific terminology that dense embeddings can sometimes blur or overlook, supplying the lexical half of the hybrid candidate set.
+
+* **Step 3: Merged (*Vector & BM25 Search*)**
+    * **What it does:** Results from **Vector Search** and **BM25 Search** are combined and deduplicated (for example, via reciprocal rank fusion or score normalization) into a single unified list of candidate documents.
+    * **How it helps the next step:** Merging both result sets brings together semantic breadth and exact keyword precision in one candidate pool, though raw scores from two different search methods are not yet uniformly re-ordered for final reading.
+
+* **Step 4: FlashRank Re-ranking (*FlashRank Re-ranker* — *Re-scoring merged documents*)**
+    * **What it does:** The merged candidate documents are passed through the **FlashRank Re-ranker**, which evaluates each candidate against the user query more closely and assigns updated relevance scores/rankings (`#1`, `#2`, `#3`...).
+    * **How it helps the next step:** It pushes the genuinely most relevant chunks to the top and down-ranks tangential or noisy matches from either initial retriever, improving what gets selected for context assembly.
+
+* **Step 5: Context Build (*Final result of FlashRank re-ranking*)**
+    * **What it does:** Takes the top-ranked documents produced by **FlashRank Re-ranking** (shown with their relevance ordering/scores) and assembles them into a structured, clean **Context** payload.
+    * **How it helps the next step:** It delivers a focused, high-signal set of reference passages ready to ground the LLM's response without overwhelming the prompt with redundant or low-value text.
+
+
+### Stage 2: Reader & Generation
+
+* **Step 6: LLM Prompt (*Send Context + Question to LLM*)**
+    * **What it does:** Combines the assembled **Context** from Step 5 and the original **User Query** into a formatted **LLM Prompt** (incorporating system instructions, grounding rules, and query/context placement).
+    * **How it helps the next step:** It gives the language model both the exact question to answer and the curated factual evidence to draw from in a single coherent instruction.
+
+* **Step 7: LLM (*Generate*) → LLM Answer (*Final Answer*)**
+    * **What it does:** The **LLM** processes the constructed prompt, synthesizes the relevant facts from the provided context to address the user's question, and **Generates** the **LLM Answer** (**Final Answer**).
+    * **How it helps the next step (end of pipeline):** It produces the clear, context-grounded response returned to the user, completing the end-to-end flow from knowledge base preparation to final answer.
+
+---
+
+
+| Stage | Modules | Responsibility |
+|---|---|---|
+| Ingestion | `rag/ingestion/` — `document_loader`, `chunk_service`, `embedding_service`, `ingestion_service` | Discover PDFs (`PyMuPDFLoader`), split into overlapping chunks (`.env`: 600 chars / 150 overlap), embed via Ollama |
+| Knowledge base | `rag/knowledgebase/` — `chroma_repository`, `kb_manager` | Persist/search ChromaDB collection; load, rebuild, reset, and report KB status |
+| Metadata | `rag/metadata/` — `document_hash`, `document_registry` | SHA-256 file hashes in `document_registry.json`; skip unchanged files, support per-document reindex/delete and stats |
+| Retrieval | `rag/retrieval/` — `retriever`, `reranker`, `context_builder` | Hybrid vector + BM25 search, deduplication on `(source, page, MD5(normalized text))`, FlashRank re-ranking, threshold + top-N context assembly |
+| Generation | `rag/generation/answer_generator` | Grounded or general-knowledge answer via Ollama's OpenAI-compatible endpoint (`BASE_URL`) |
+| Orchestration | `rag/rag_service.py` | Single entry point used by both UIs and by the main application |
+
+>Each chunk carries `source`, `file_name`, `page`, `chunk_id`, `chunk_index`, `document_hash`, and `document_type` metadata — used for citations, debugging, and traceability.
+
+---
 
 
 
-
-![RAG capabilities](asserts/RAG-Capabilities.jpg)
-
-<details>
-<summary><b><strong> Quick start</strong></b></summary>
+### Quick start
 
 Full step-by-step instructions, verification checks, and troubleshooting are in **[SETUP.md](./SETUP.md)**. The short version:
 
@@ -82,54 +174,6 @@ curl -X POST http://127.0.0.1:8000/query \
   -H "Content-Type: application/json" \
   -d '{"question":"What is the main topic of the documents?"}'
 ```
-
-</details>
-</details>
-
-## Architecture
-
-![High-level architecture](asserts/RAG-High-Level-Architecture-Diagram.png)
-
-| Stage | Modules | Responsibility |
-|---|---|---|
-| Ingestion | `rag/ingestion/` — `document_loader`, `chunk_service`, `embedding_service`, `ingestion_service` | Discover PDFs (`PyMuPDFLoader`), split into overlapping chunks (`.env`: 600 chars / 150 overlap), embed via Ollama |
-| Knowledge base | `rag/knowledgebase/` — `chroma_repository`, `kb_manager` | Persist/search ChromaDB collection; load, rebuild, reset, and report KB status |
-| Metadata | `rag/metadata/` — `document_hash`, `document_registry` | SHA-256 file hashes in `document_registry.json`; skip unchanged files, support per-document reindex/delete and stats |
-| Retrieval | `rag/retrieval/` — `retriever`, `reranker`, `context_builder` | Hybrid vector + BM25 search, deduplication on `(source, page, MD5(normalized text))`, FlashRank re-ranking, threshold + top-N context assembly |
-| Generation | `rag/generation/answer_generator` | Grounded or general-knowledge answer via Ollama's OpenAI-compatible endpoint (`BASE_URL`) |
-| Orchestration | `rag/rag_service.py` | Single entry point used by both UIs and by the main application |
-
->Each chunk carries `source`, `file_name`, `page`, `chunk_id`, `chunk_index`, `document_hash`, and `document_type` metadata — used for citations, debugging, and traceability.
-
-<details>
-<summary><b>All architecture diagrams</b> (build pipeline, query flow, C4 views)</summary>
-
-### Knowledge base build pipeline
-![Knowledge base build pipeline](asserts/RAG-Knowledge-Base-Build-Pipeline.png)
-
-### Query and retrieval flow
-![Query and retrieval flow](asserts/RAG-Query-And-Retrival-Flow.png)
-
-### Diagram 1 — System context (C4 Level 1)
-![C4 Level 1](asserts/C4%20Level%201.png)
-
-### Diagram 2 — Container / component (master view)
-![Master view](asserts/Master-View.png)
-
-### Diagram 3 — Query sequence (end-to-end)
-![Query sequence](asserts/Query-Sequence-End‑to‑End.png)
-
-### Diagram 4 — Ingestion pipeline
-![Ingestion pipeline](asserts/Ingestion-Pipeline.png)
-
-### Diagram 5 — Hybrid retriever internals
-![Hybrid retriever internals](asserts/Hybrid-Retriever-Internals.png)
-
-### Diagram 6 — Integration with the main application
-![Integration](asserts/Integration-with-the-Main-Application.png)
-
-### Diagram 7 — Deployment view
-![Deployment view](asserts/Deployment-View.png)
 
 </details>
 

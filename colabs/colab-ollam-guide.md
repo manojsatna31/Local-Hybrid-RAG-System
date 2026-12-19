@@ -40,7 +40,6 @@ Ollama is started with `OLLAMA_HOST=0.0.0.0:11434`, `OLLAMA_ORIGINS=*`, and `OLL
 2. **Runtime → Change runtime type → Hardware accelerator: GPU** (T4 is enough for the default models).
 3. Run the first cell (`!nvidia-smi`).
 
-[Colab Ollama](../asserts/colab-ollama.png)
 
 No GPU shown? You are on a CPU runtime — change the runtime type and reconnect before continuing.
 
