@@ -1,0 +1,62 @@
+┌──────────────────────────────────────────────┐
+│ RAG Workbench                                │
+└──────────────────────────────────────────────┘
+
+┌───────────────┬──────────────────────────────┐
+│ Knowledge Base│ Ask Question                 │
+│               │                              │
+│ Ready         │ [Question Box]               │
+│ Chunks        │                              │
+│ Collection    │ [Ask Button]                 │
+│               │                              │
+│ Upload PDF    │ Answer                       │
+│ Rebuild KB    │                              │
+│               │                              │
+└───────────────┴──────────────────────────────┘
+
+Retrieval Trace
+
+1. Vector Search
+2. BM25 Search
+3. Hybrid Merge
+4. FlashRank
+5. Context Builder
+6. LLM Answer
+
+Sources
+
+File
+Page
+Chunk
+Hybrid
+Rerank
+--------------
+pip install streamlit  pandas
+pip freeze > requirements.txt
+
+--------------
+Windows:
+
+```bash
+python -m venv .venv)
+.venv\Scripts\activate
+```
+
+python -m rag.test_rag
+
+streamlit run rag/rag_ui.py
+
+
+--------------------------
+Environment Variables
+-----------------------------
+BASE_URL
+MODEL
+
+OLLAMA_BASE_URL
+
+RAG_DOCUMENTS_PATH
+
+RAG_CHROMA_PATH
+
+FLASHRANK_MODEL

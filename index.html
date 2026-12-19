@@ -1,0 +1,1600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Local RAG System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: { 50:'#E6F7F8',100:'#CCEFF1',200:'#99DFE3',300:'#5CC9CF',400:'#2BB3BB',500:'#0FA3A8',600:'#0C8A90',700:'#0A6E73',800:'#084F53',900:'#0B2F4A' },
+            navy: { 700:'#123F66', 800:'#0E3A5E', 900:'#0B2F4A' }
+          },
+          fontFamily: {
+            sans: ['Inter','ui-sans-serif','system-ui','-apple-system','Segoe UI','Roboto','sans-serif'],
+            mono: ['ui-monospace','SFMono-Regular','Menlo','Consolas','monospace']
+          },
+          boxShadow: {
+            card: '0 10px 30px rgba(11,47,74,0.08), 0 2px 8px rgba(11,47,74,0.05)',
+            soft: '0 4px 16px rgba(11,47,74,0.06)'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background:#CBD5E1; border-radius:8px; }
+    .dark ::-webkit-scrollbar-thumb { background:#334155; }
+    details>summary{list-style:none;cursor:pointer;} details>summary::-webkit-details-marker{display:none;}
+    details[open] .chev{transform:rotate(90deg);} .chev{transition:transform .15s ease;}
+    @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+    .fade-in{animation:fadeIn .25s ease both;}
+    [data-tab].active{color:#0C8A90;border-color:#0FA3A8;}
+    .dark [data-tab].active{color:#5CC9CF;border-color:#2BB3BB;}
+    .app-bg{
+      background-color:#EDF2F6;
+      background-image:
+              radial-gradient(circle at 1px 1px, rgba(11,47,74,0.08) 1px, transparent 0),
+              radial-gradient(circle at 1px 1px, rgba(15,163,168,0.10) 1px, transparent 0);
+      background-size: 34px 34px, 68px 68px;
+      background-position: 0 0, 17px 17px;
+    }
+    .dark .app-bg{ background-color:#020617; background-image:none; }
+    .sidebar-scroll::-webkit-scrollbar-thumb{ background:rgba(255,255,255,0.22); }
+    .sidebar-scroll::-webkit-scrollbar-track{ background:transparent; }
+    /* Indexed Documents: entire table scrolls - right side (all docs) + bottom (chunks/date) */
+    .docs-scroll{ scrollbar-width:thin; scrollbar-color:rgba(92,201,207,.55) rgba(255,255,255,.06); }
+    .docs-scroll::-webkit-scrollbar{ width:8px; height:8px; }
+    .docs-scroll::-webkit-scrollbar-track{ background:rgba(255,255,255,.05); border-radius:8px; }
+    .docs-scroll::-webkit-scrollbar-thumb{ background:rgba(92,201,207,.45); border-radius:8px; }
+    .docs-scroll::-webkit-scrollbar-thumb:hover{ background:rgba(92,201,207,.75); }
+    .docs-scroll::-webkit-scrollbar-corner{ background:transparent; }
+
+    /* ================================================================
+       RAG PIPELINE
+       Small additions that follow the existing navy / teal theme.
+       ================================================================ */
+    /* ================================================================
+       RAG PIPELINE PROGRESS CARD
+       Mirrors the standalone mock demo: header, gradient progress bar,
+       parent/child stage rows, per-stage telemetry and completion footer.
+       ================================================================ */
+    .rag-pipeline-card {
+      margin-top: 0;
+      padding: 17px 18px 15px;
+      border-color: rgba(15, 163, 168, 0.18);
+      box-shadow: 0 4px 16px rgba(11, 47, 74, 0.06);
+    }
+    .dark .rag-pipeline-card {
+      border-color: rgba(92, 201, 207, 0.20);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    }
+    @keyframes ragPipelineSpin { to { transform: rotate(360deg); } }
+    .rag-pipeline-topline { display:flex; align-items:center; gap:10px; min-height:25px; }
+    .rag-pipeline-spinner {
+      width:19px; height:19px; flex:0 0 19px;
+      border:2px solid #BDE7E8; border-top-color:#0C8A90;
+      border-radius:50%; animation:ragPipelineSpin .8s linear infinite;
+    }
+    .rag-pipeline-global-check {
+      display:grid; place-items:center; width:20px; height:20px; flex:0 0 20px;
+      border-radius:50%; color:#fff; background:#10B981; font-size:12px; font-weight:900;
+    }
+    .rag-pipeline-global-error {
+      display:grid; place-items:center; width:20px; height:20px; flex:0 0 20px;
+      border-radius:50%; color:#fff; background:#E11D48; font-size:12px; font-weight:900;
+    }
+    .rag-pipeline-title { color:#1E293B; font-size:13px; font-weight:800; }
+    .dark .rag-pipeline-title { color:#E2E8F0; }
+    .rag-pipeline-clock {
+      margin-left:auto; color:#94A3B8; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+      font-size:10px; font-variant-numeric:tabular-nums; white-space:nowrap;
+    }
+    .rag-pipeline-progress-track {
+      height:4px; margin:13px 0 14px; overflow:hidden; border-radius:99px; background:#E9EFF4;
+    }
+    .dark .rag-pipeline-progress-track { background:#253247; }
+    .rag-pipeline-progress-fill {
+      width:0%; height:100%; border-radius:inherit;
+      background:linear-gradient(90deg,#0FA3A8,#5CC9CF); transition:width .35s ease;
+    }
+    .rag-stage-list { display:grid; gap:0; margin:0; padding:0; list-style:none; }
+    .rag-stage-row {
+      display:grid; grid-template-columns:20px minmax(0,1fr) minmax(120px,auto);
+      align-items:center; gap:8px; min-height:29px; color:#64748B; font-size:11px;
+    }
+    .rag-stage-row.child {
+      margin-left:31px; grid-template-columns:18px minmax(0,1fr) minmax(120px,auto); min-height:27px;
+    }
+    .rag-stage-icon { display:grid; place-items:center; width:17px; height:17px; }
+    .rag-stage-ring { width:14px; height:14px; border:2px solid #CBD5E1; border-radius:50%; }
+    .dark .rag-stage-ring { border-color:#475569; }
+    .rag-stage-ring.running { border-color:#BDE7E8; border-top-color:#0C8A90; animation:ragPipelineSpin .75s linear infinite; }
+    .rag-stage-check, .rag-stage-fail {
+      display:grid; place-items:center; width:14px; height:14px; border-radius:50%; color:#fff; font-size:9px; font-weight:900;
+    }
+    .rag-stage-check { background:#10B981; }
+    .rag-stage-fail { background:#E11D48; font-size:10px; }
+    .rag-stage-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .rag-stage-row.running .rag-stage-name { color:#0B2F4A; font-weight:800; }
+    .dark .rag-stage-row.running .rag-stage-name { color:#E2E8F0; }
+    .rag-stage-row.done .rag-stage-name { color:#64748B; font-weight:650; }
+    .dark .rag-stage-row.done .rag-stage-name { color:#94A3B8; }
+    .rag-stage-row.error .rag-stage-name { color:#E11D48; font-weight:800; }
+    .rag-stage-meta {
+      overflow:hidden; color:#94A3B8; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+      font-size:9px; text-align:right; text-overflow:ellipsis; white-space:nowrap;
+    }
+    .rag-stage-row.running .rag-stage-meta { color:#0A6E73; }
+    .dark .rag-stage-row.running .rag-stage-meta { color:#5CC9CF; }
+    .rag-pipeline-total {
+      display:flex; align-items:center; gap:8px; margin-top:9px; padding-top:10px;
+      border-top:1px solid #E2E8F0; color:#1E293B; font-size:11px; font-weight:850;
+    }
+    .dark .rag-pipeline-total { border-color:#253247; color:#E2E8F0; }
+    .rag-pipeline-total-value {
+      margin-left:auto; color:#0C8A90; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px;
+    }
+    .dark .rag-pipeline-total-value { color:#5CC9CF; }
+    .rag-pipeline-footer {
+      display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:13px; padding-top:11px;
+      border-top:1px solid #E2E8F0;
+    }
+    .dark .rag-pipeline-footer { border-color:#253247; }
+    .rag-pipeline-state { display:inline-flex; align-items:center; gap:6px; color:#64748B; font-size:10px; font-weight:700; }
+    .rag-pipeline-led { width:7px; height:7px; border-radius:50%; background:#94A3B8; }
+    .rag-pipeline-led.live { background:#0FA3A8; box-shadow:0 0 0 4px rgba(15,163,168,.12); }
+    .rag-pipeline-led.complete { background:#10B981; }
+    .rag-pipeline-led.failed { background:#E11D48; }
+    .rag-pipeline-progress-label { margin-left:auto; color:#94A3B8; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:9px; }
+    .rag-pipeline-hide {
+      border:0; border-radius:7px; padding:4px 7px; color:#64748B; background:transparent;
+      font-size:10px; font-weight:700; transition:background .15s ease;
+    }
+    .rag-pipeline-hide:hover { background:#F1F5F9; }
+    .dark .rag-pipeline-hide:hover { background:#1E293B; }
+    @media (max-width:640px) {
+      .rag-stage-row { grid-template-columns:20px minmax(0,1fr) minmax(85px,auto); gap:6px; }
+      .rag-stage-row.child { grid-template-columns:18px minmax(0,1fr) minmax(85px,auto); margin-left:22px; }
+      .rag-stage-meta { font-size:8px; }
+      .rag-pipeline-card { padding:15px 13px 13px; }
+    }
+
+    .rag-trace-bar {
+      height: 5px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #E8EEF2;
+    }
+    .dark .rag-trace-bar { background: #263449; }
+    .rag-trace-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #0FA3A8, #5CC9CF);
+    }
+    .rag-trace-child td:first-child { padding-left: 1.75rem; }
+    @media (max-width: 640px) {
+      .rag-pipeline-meta { white-space: normal; }
+    }
+  </style>
+</head>
+<body class="app-bg text-slate-800 dark:text-slate-200 antialiased font-sans">
+<div class="min-h-screen">
+  <header class="max-w-[1320px] mx-auto px-4 sm:px-6 pt-6 pb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-11 h-11 shrink-0 rounded-[14px] bg-white shadow-md shadow-slate-900/5 border border-teal-100 grid place-items-center">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.2 L20 5.2 V11 C20 16.2 16.8 20.4 12 21.8 C7.2 20.4 4 16.2 4 11 V5.2 L12 2.2 Z" fill="#E6F7F8" stroke="#0FA3A8" stroke-width="1.7"/>
+          <ellipse cx="12" cy="9.2" rx="3.6" ry="1.3" fill="#0FA3A8"/>
+          <path d="M8.4 9.2 V12.2 C8.4 13.2 10 14 12 14 C14 14 15.6 13.2 15.6 12.2 V9.2" fill="#0FA3A8" opacity="0.85"/>
+          <path d="M8.4 12.2 V14.8 C8.4 15.8 10 16.6 12 16.6 C14 16.6 15.6 15.8 15.6 14.8 V12.2" fill="#0FA3A8" opacity="0.55"/>
+        </svg>
+      </div>
+      <h1 class="text-[32px] sm:text-[42px] leading-none font-extrabold tracking-tight text-[#0B2F4A] dark:text-white">Local RAG System</h1>
+    </div>
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      <span class="inline-flex items-center gap-1.5 text-[12px] font-bold px-3 py-1.5 rounded-full bg-[#D6EFEF] dark:bg-teal-500/15 text-[#0A6E73] dark:text-teal-200">🔒 100% Local</span>
+      <span class="inline-flex items-center gap-1.5 text-[12px] font-bold px-3 py-1.5 rounded-full bg-[#D6EFEF] dark:bg-teal-500/15 text-[#0A6E73] dark:text-teal-200">☁️🚫 No Cloud</span>
+      <span class="inline-flex items-center gap-1.5 text-[12px] font-bold px-3 py-1.5 rounded-full bg-[#D6EFEF] dark:bg-teal-500/15 text-[#0A6E73] dark:text-teal-200">🛡️ Private &amp; Secure</span>
+      <span id="apiPill" class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full bg-white text-slate-600 dark:bg-slate-800 dark:text-slate-300 shadow-sm">
+        <span id="apiDot" class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+        <span id="apiText">Connecting…</span>
+      </span>
+      <button id="btnRefresh" title="Refresh status" class="p-2 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm hover:bg-slate-50 dark:hover:bg-slate-700 transition">🔄</button>
+      <button id="themeToggle" title="Toggle theme" class="inline-flex items-center gap-2 px-3 py-2 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm hover:bg-slate-50 dark:hover:bg-slate-700 transition text-sm font-semibold">
+        <span id="themeIcon">🌙</span><span id="themeLabel" class="hidden sm:inline">Dark</span>
+      </button>
+    </div>
+  </header>
+  <div class="max-w-[1320px] mx-auto px-4 sm:px-6 pb-6">
+    <div class="flex bg-white dark:bg-slate-900 rounded-[20px] shadow-card overflow-hidden min-h-[720px] border border-white/60 dark:border-slate-800">
+      <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-[320px] shrink-0 -translate-x-full lg:translate-x-0 lg:static lg:z-auto transition-transform duration-200 ease-out bg-[#0B2F4A] text-white flex flex-col">
+        <div class="px-5 pt-5 pb-4 flex items-center gap-2.5">
+          <span class="text-[18px]">⚙️</span>
+          <h2 class="text-[17px] font-bold tracking-tight">Configuration</h2>
+          <button id="btnCloseSidebar" class="ml-auto lg:hidden w-8 h-8 grid place-items-center rounded-lg hover:bg-white/10">✕</button>
+        </div>
+        <div class="sidebar-scroll flex-1 overflow-y-auto px-5 pb-5 space-y-5">
+          <section>
+            <label for="modelSelect" class="block text-[12px] font-medium text-white/60 mb-2">Select Model</label>
+            <div class="relative">
+              <select id="modelSelect" class="w-full appearance-none text-[14px] font-medium text-slate-900 rounded-xl border-0 bg-white px-3.5 py-2.5 pr-10 focus:outline-none focus:ring-2 focus:ring-[#0FA3A8] transition disabled:opacity-50">
+                <option value="">Default (server)</option>
+              </select>
+              <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">▼</span>
+              <span class="pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 text-[18px]">🦙</span>
+            </div>
+          </section>
+          <section class="rounded-2xl bg-white/[0.06] border border-white/10 p-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-[11px] font-bold uppercase tracking-wider text-white/60">Knowledge Base</h3>
+              <span id="kbStatusPill" class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2 py-1 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span id="kbStatusText">Loading</span>
+              </span>
+            </div>
+            <p class="mt-3 text-[10px] uppercase tracking-wide text-white/50">Collection</p>
+            <p id="kbCollection" class="text-sm font-mono font-semibold truncate text-white">—</p>
+            <div class="mt-3 grid grid-cols-3 gap-2">
+              <div class="rounded-xl bg-white/[0.07] border border-white/10 p-2 text-center">
+                <div id="metricDocs" class="text-lg font-extrabold text-white">0</div>
+                <div class="text-[10px] uppercase tracking-wide text-white/55">Docs</div>
+              </div>
+              <div class="rounded-xl bg-white/[0.07] border border-white/10 p-2 text-center">
+                <div id="metricChunks" class="text-lg font-extrabold text-white">0</div>
+                <div class="text-[10px] uppercase tracking-wide text-white/55">Chunks</div>
+              </div>
+              <div class="rounded-xl bg-white/[0.07] border border-white/10 p-2 text-center">
+                <div id="metricRegistry" class="text-lg font-extrabold text-white">0</div>
+                <div class="text-[10px] uppercase tracking-wide text-white/55">Registry</div>
+              </div>
+            </div>
+          </section>
+          <section>
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-[11px] font-bold uppercase tracking-wider text-white/60">📂 Indexed Documents</h3>
+              <button id="btnRefreshDocs" class="text-[11px] font-semibold text-[#5CC9CF] hover:underline">Refresh</button>
+            </div>
+            <div id="docsEmpty" class="rounded-xl border border-dashed border-white/20 p-4 text-center text-xs text-white/60">No indexed documents found.</div>
+            <div id="docsTable" class="hidden docs-scroll rounded-xl bg-white/[0.04] border border-white/10 overflow-auto max-h-[232px]">
+              <table class="w-max min-w-full text-xs border-separate border-spacing-0">
+                <thead class="text-white/55">
+                <tr>
+                  <th class="sticky top-0 z-10 bg-[#173D5E] text-left px-3 py-2 font-semibold whitespace-nowrap">File</th>
+                  <th class="sticky top-0 z-10 bg-[#173D5E] px-2 py-2 font-semibold whitespace-nowrap">Chunks</th>
+                  <th class="sticky top-0 z-10 bg-[#173D5E] text-right px-3 py-2 font-semibold whitespace-nowrap">Indexed</th>
+                </tr>
+                </thead>
+                <tbody id="docsBody" class="text-white/90"></tbody>
+              </table>
+            </div>
+            <div class="mt-3 space-y-2">
+              <select id="docSelect" class="w-full text-sm rounded-xl border border-white/15 bg-white/[0.07] text-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0FA3A8]/60 [&>option]:text-slate-900">
+                <option value="">— none —</option>
+              </select>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btnReindex" class="text-sm font-semibold rounded-xl px-3 py-2 border border-white/20 hover:bg-white/10 transition disabled:opacity-40 disabled:cursor-not-allowed">♻️ Reindex</button>
+                <button id="btnDelete" class="text-sm font-semibold rounded-xl px-3 py-2 border border-rose-400/40 text-rose-300 hover:bg-rose-500/10 transition disabled:opacity-40 disabled:cursor-not-allowed">🗑 Delete</button>
+              </div>
+            </div>
+          </section>
+          <hr class="border-white/10" />
+          <section>
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-white/60 mb-2">📤 Ingest</h3>
+            <label for="fileInput" class="flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-white/20 px-4 py-5 text-center cursor-pointer hover:border-[#0FA3A8] hover:bg-white/[0.04] transition">
+              <span class="text-2xl">📄</span>
+              <span class="text-xs font-semibold">Choose a PDF</span>
+              <span id="fileName" class="text-[11px] text-white/55 truncate max-w-full">No file selected</span>
+              <input id="fileInput" type="file" accept=".pdf,application/pdf" class="hidden" />
+            </label>
+            <button id="btnIndex" class="mt-2 w-full inline-flex items-center justify-center gap-2 text-sm font-bold rounded-xl px-3 py-2.5 bg-[#0FA3A8] hover:bg-[#0C8A90] active:bg-[#0A6E73] text-white shadow-lg shadow-teal-900/30 transition disabled:opacity-40 disabled:cursor-not-allowed">
+              <svg xmlns="http://w3.org" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Upload PDF">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <path d="M12 18v-6"/>
+                <path d="m9 15 3-3 3 3"/>
+              </svg>
+
+              &nbsp;Upload PDF</button>
+          </section>
+          <button id="btnReload" class="w-full text-sm font-semibold rounded-xl px-3 py-2.5 border border-white/20 hover:bg-white/10 transition">🔄 Reload Knowledge Base</button>
+          <hr class="border-white/10" />
+          <section>
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-white/60 mb-3">🧪 Display Options</h3>
+            <div class="space-y-3">
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-sm">Show retrieval debug</span>
+                <input id="optDebug" type="checkbox" checked class="peer sr-only" />
+                <span class="relative w-10 h-5 shrink-0 rounded-full bg-white/20 peer-checked:bg-[#0FA3A8] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5"></span>
+              </label>
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-sm">Show final context</span>
+                <input id="optContext" type="checkbox" checked class="peer sr-only" />
+                <span class="relative w-10 h-5 shrink-0 rounded-full bg-white/20 peer-checked:bg-[#0FA3A8] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5"></span>
+              </label>
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-sm">Show execution trace</span>
+                <input id="optTrace" type="checkbox" checked class="peer sr-only" />
+                <span class="relative w-10 h-5 shrink-0 rounded-full bg-white/20 peer-checked:bg-[#0FA3A8] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5"></span>
+              </label>
+            </div>
+          </section>
+          <button id="btnClearHistory" class="w-full text-sm font-semibold rounded-xl px-3 py-2.5 border border-white/20 hover:bg-white/10 transition">🧹 Clear chat history</button>
+          <hr class="border-white/10" />
+          <section>
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-white/60 mb-2">🔌 API Endpoint</h3>
+            <input id="apiBase" type="text" spellcheck="false" class="w-full text-xs font-mono rounded-xl border border-white/15 bg-white/[0.07] text-white placeholder:text-white/40 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0FA3A8]/60" />
+            <p class="mt-1 text-[10px] text-white/50">Saved locally. Change and press Enter.</p>
+          </section>
+        </div>
+      </aside>
+      <div id="backdrop" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-30 hidden lg:hidden"></div>
+      <div class="flex-1 min-w-0 flex flex-col bg-[#F7F9FB] dark:bg-slate-950">
+        <div class="px-5 sm:px-7 pt-5 pb-3 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-3">
+            <button id="btnMenu" class="lg:hidden p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">☰</button>
+            <div class="min-w-0">
+              <h2 class="text-[19px] font-extrabold tracking-tight text-[#0B2F4A] dark:text-white">Local RAG System <span class="font-semibold text-slate-500 dark:text-slate-400">• Answered</span></h2>
+              <div class="h-[3px] w-[190px] max-w-full bg-[#0FA3A8] rounded-full mt-1"></div>
+              <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">Hybrid Retrieval · BM25 · FlashRank · ChromaDB · Ollama</p>
+            </div>
+          </div>
+          <nav class="flex gap-1 mt-3 -mb-[13px] overflow-x-auto whitespace-nowrap">
+            <button data-tab="ask" class="active px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 dark:text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition">💬 Ask</button>
+            <button data-tab="history" class="px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 dark:text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition">🗂️ History <span id="histCount" class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">0</span></button>
+            <button data-tab="trace" class="px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 dark:text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition">⚙️ Execution Trace</button>
+          </nav>
+        </div>
+        <main class="flex-1 px-4 sm:px-6 lg:px-7 py-6 max-w-[960px] w-full mx-auto">
+          <section id="panel-ask" class="space-y-6">
+            <div class="rounded-[18px] border border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-soft">
+              <div class="flex flex-wrap items-center gap-2 mb-2">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Ask a question</h2>
+                <span class="ml-auto text-[11px] text-slate-400 dark:text-slate-500 whitespace-nowrap">⌘/Ctrl + Enter to run</span>
+              </div>
+              <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-2">Try an example:</p>
+              <div id="chips" class="flex flex-wrap gap-2 mb-3"></div>
+              <div id="modelError" role="alert" class="hidden mb-3 flex items-start gap-3 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 fade-in">
+                <span class="text-base leading-none mt-0.5">❌</span>
+                <div class="flex-1 min-w-0">
+                  <p class="text-sm font-bold text-rose-700 dark:text-rose-300">Please select a model first</p>
+                  <p class="text-xs text-rose-600 dark:text-rose-300/80 mt-0.5">&ldquo;Default (server)&rdquo; is selected. Choose a model in Configuration (left panel) before asking your question.</p>
+                  <button id="btnSelectModel" type="button" class="mt-2 text-xs font-bold px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white transition">Select model</button>
+                </div>
+                <button id="btnCloseModelError" type="button" title="Close" aria-label="Close notification" class="shrink-0 w-7 h-7 grid place-items-center rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition">✕</button>
+              </div>
+              <textarea id="questionInput" rows="3" autocomplete="off" placeholder="Type your question…" class="w-full resize-y rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3 text-sm leading-relaxed placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:border-teal-500 transition"></textarea>
+              <div class="mt-3 flex items-center gap-2">
+                <button id="btnAsk" class="flex-1 inline-flex items-center justify-center gap-2 text-sm font-bold rounded-xl px-4 py-3 bg-[#0FA3A8] hover:bg-[#0C8A90] active:bg-[#0A6E73] text-white shadow-lg shadow-teal-600/25 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                  <span id="askSpinner" class="hidden w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin"></span>
+                  <span id="askLabel">🚀 Ask RAG</span>
+                </button>
+                <button id="btnClearQuestion" class="px-4 py-3 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Clear</button>
+              </div>
+            </div>
+            <div id="results" class="space-y-6"></div>
+          </section>
+          <section id="panel-history" class="hidden space-y-4">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Conversation History</h2>
+            <div id="historyList" class="space-y-3"></div>
+          </section>
+
+          <!-- Dedicated diagnostics tab. The latest successful/failed query is rendered here. -->
+          <section id="panel-trace" class="hidden space-y-5">
+            <div class="rounded-[18px] border border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-soft">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">⚙️ Execution Trace</h2>
+                <span class="ml-auto text-[11px] text-slate-400 dark:text-slate-500">Latest RAG query</span>
+              </div>
+              <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Detailed stage timings, retrieval counts, re-ranking metrics and model execution time.</p>
+            </div>
+            <div id="executionTraceContent" class="space-y-4">
+              <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center shadow-sm">
+                <div class="text-2xl mb-2">⚙️</div>
+                <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Execution trace is ready</p>
+                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Run a RAG query to view its detailed execution statistics.</p>
+              </div>
+            </div>
+          </section>
+        </main>
+        <footer class="px-6 py-4 text-center">
+          <p class="text-[15px] font-bold text-[#0B2F4A] dark:text-white">Local RAG System <span class="font-medium text-slate-500 dark:text-slate-400">— Run powerful RAG locally. Private. Fast. Reliable.</span></p>
+        </footer>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toasts" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 items-end pointer-events-none"></div>
+<script>
+  const DEFAULT_API = 'http://localhost:8000';
+  const state = {
+    apiBase: localStorage.getItem('rag.apiBase') || DEFAULT_API,
+    history: JSON.parse(localStorage.getItem('rag.history') || '[]'),
+    documents: [],
+    current: null,
+    busy: false,
+    opts: {
+      debug:   JSON.parse(localStorage.getItem('rag.opt.debug')   ?? 'true'),
+      context: JSON.parse(localStorage.getItem('rag.opt.context') ?? 'true'),
+      trace:   JSON.parse(localStorage.getItem('rag.opt.trace')   ?? 'true')
+    }
+  };
+  const EXAMPLES = [
+    "Why should a magnesium ribbon be cleaned before burning in air?",
+    "Difference between displacement and double displacement reactions?",
+    "Explain photosynthesis in short.",
+    "Define oxidation and reduction with examples."
+  ];
+
+  /* =====================================================================
+     HELPERS
+  ===================================================================== */
+  const $  = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmtNum = n => Number(n || 0).toLocaleString();
+  const fmtTime = s => (Number(s) || 0).toFixed(2) + 's';
+  const short = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+
+  function showToast(msg, type = 'info') {
+    const palette = {
+      success:'bg-emerald-600 text-white',
+      error:'bg-rose-600 text-white',
+      warn:'bg-amber-500 text-white',
+      info:'bg-slate-800 text-white dark:bg-slate-700'
+    };
+    const icon = { success:'✅', error:'❌', warn:'⚠️', info:'ℹ️' }[type] || 'ℹ️';
+    const el = document.createElement('div');
+    el.className = `pointer-events-auto max-w-xs w-full sm:w-auto px-4 py-3 rounded-xl shadow-2xl text-sm font-semibold flex items-start gap-2 fade-in ${palette[type] || palette.info}`;
+    el.innerHTML = `<span>${icon}</span><span class="flex-1">${esc(msg)}</span>`;
+    $('#toasts').appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; el.style.transition = 'all .25s'; }, 3200);
+    setTimeout(() => el.remove(), 3600);
+  }
+
+  function showModelError() {
+    const el = $('#modelError');
+    if (el) el.classList.remove('hidden');
+    $('#modelSelect').style.boxShadow = '0 0 0 2px #fb7185';
+  }
+  function hideModelError() {
+    const el = $('#modelError');
+    if (el) el.classList.add('hidden');
+    $('#modelSelect').style.boxShadow = '';
+  }
+
+  /* Download registry (avoids stuffing big content into attributes) */
+  const downloadStore = new Map();
+  let downloadSeq = 0;
+  function registerDownload(name, content, mime) {
+    const key = 'dl_' + (downloadSeq++);
+    downloadStore.set(key, { name, content, mime });
+    return key;
+  }
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-dl]');
+    if (!btn) return;
+    const d = downloadStore.get(btn.dataset.dl);
+    if (!d) return;
+    const blob = new Blob([d.content], { type: d.mime || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = d.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  });
+
+  /* Minimal safe Markdown → HTML */
+  function mdToHtml(md) {
+    if (!md) return '';
+    let s = String(md).replace(/\r\n?/g, '\n');
+    s = esc(s);
+    // code fences
+    s = s.replace(/```/g, ''); // strip any stray triple backticks outside match
+    s = String(md).replace(/\r\n?/g, '\n');
+    s = esc(s);
+    s = s.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (_, code) =>
+            `<pre class="bg-slate-900 dark:bg-black text-slate-100 rounded-lg p-3 overflow-auto my-2 text-xs font-mono whitespace-pre-wrap">${code.replace(/\n$/, '')}</pre>`);
+
+    const lines = s.split('\n');
+    const out = [];
+    let listOpen = false;
+    const closeList = () => { if (listOpen) { out.push('</ul>'); listOpen = false; } };
+
+    for (const line of lines) {
+      if (line.startsWith('<pre')) { closeList(); out.push(line); continue; }
+      if (/^### /.test(line))      { closeList(); out.push(`<h3 class="text-base font-bold mt-3 mb-1">${inline(line.slice(4))}</h3>`); }
+      else if (/^## /.test(line))  { closeList(); out.push(`<h2 class="text-lg font-bold mt-4 mb-2">${inline(line.slice(3))}</h2>`); }
+      else if (/^# /.test(line))   { closeList(); out.push(`<h1 class="text-xl font-bold mt-4 mb-2">${inline(line.slice(2))}</h1>`); }
+      else if (/^[-*] /.test(line)) {
+        if (!listOpen) { out.push('<ul class="list-disc pl-5 my-1 space-y-0.5">'); listOpen = true; }
+        out.push(`<li>${inline(line.slice(2))}</li>`);
+      } else if (/^\d+\. /.test(line)) {
+        if (!listOpen) { out.push('<ol class="list-decimal pl-5 my-1 space-y-0.5">'); listOpen = true; }
+        out.push(`<li>${inline(line.replace(/^\d+\.\s+/, ''))}</li>`);
+      } else {
+        closeList();
+        if (line.trim() === '') out.push('');
+        else out.push(`<p class="my-1">${inline(line)}</p>`);
+      }
+    }
+    closeList();
+    return out.join('\n');
+  }
+  function inline(t) {
+    return t
+            .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700/80 text-[0.85em] font-mono">$1</code>')
+            .replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold">$1</strong>')
+            .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  }
+
+  /* =====================================================================
+     API
+  ===================================================================== */
+  async function api(path, opts = {}) {
+    const base = state.apiBase.replace(/\/+$/, '');
+    const url = base + path;
+    const res = await fetch(url, {
+      ...opts,
+      headers: { 'Accept': 'application/json', ...(opts.headers || {}) }
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.json()).detail; } catch { try { detail = await res.text(); } catch {} }
+      throw new Error(`${res.status} ${res.statusText}${detail ? ' — ' + detail : ''}`);
+    }
+    const ct = res.headers.get('content-type') || '';
+    return ct.includes('application/json') ? res.json() : res.text();
+  }
+
+  async function loadStatus() {
+    try {
+      const [st, stats] = await Promise.all([
+        api('/status'),
+        api('/documents/stats')
+      ]);
+      setKbStatus(st.ready, st.collection, st.chunk_count);
+      $('#metricDocs').textContent     = fmtNum(stats.document_count);
+      $('#metricChunks').textContent   = fmtNum(st.chunk_count);
+      $('#metricRegistry').textContent = fmtNum(stats.total_chunks);
+      setApiPill(true);
+    } catch (e) {
+      setKbStatus(false, '—', 0);
+      setApiPill(false, e.message);
+    }
+  }
+
+  async function loadDocuments() {
+    try {
+      state.documents = await api('/documents');
+      renderDocuments();
+      setApiPill(true);
+    } catch (e) {
+      setApiPill(false, e.message);
+      showToast('Failed to load documents: ' + e.message, 'error');
+    }
+  }
+
+  async function askRag(question) {
+    return api('/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, model: getSelectedModel() })
+    });
+  }
+  async function loadModels() {
+    const sel = $('#modelSelect');
+    try {
+      const { models, error } = await api('/api/models');
+      const list = Array.isArray(models) ? models : [];
+      sel.innerHTML = '<option value="">Default (server)</option>' +
+              list.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+      if (error) {
+        sel.innerHTML += `<option value="" disabled>— ${esc(error)} —</option>`;
+      }
+      const saved = localStorage.getItem('rag.model') || '';
+      if (saved && list.includes(saved)) sel.value = saved;
+    } catch (e) {
+      sel.innerHTML = '<option value="">Default (server)</option>';
+      console.warn('Model list unavailable:', e.message);
+    }
+  }
+
+  function getSelectedModel() {
+    return $('#modelSelect').value || undefined;
+  }
+  async function askRagStream(question, onStage) {
+    const base = state.apiBase.replace(/\/+$/, '');
+    const res = await fetch(base + '/query/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+      body: JSON.stringify({ question, model: getSelectedModel() })
+    });
+    if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`);
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let result = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) !== -1) {
+        const frame = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+
+        let event = 'message';
+        const dataLines = [];
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) continue;
+
+        let payload;
+        try { payload = JSON.parse(dataLines.join('\n')); } catch { continue; }
+
+        if (event === 'stage') onStage(payload);
+        else if (event === 'result') {
+          result = payload;
+          // Normalise: ensure trace.model exists so renderTrace & history see it
+          if (result.trace && !result.trace.model) {
+            result.trace.model = result.model || null;
+          }
+        }
+      }
+    }
+    if (!result) throw new Error('Stream ended without result');
+    return result;
+  }
+  /* =====================================================================
+     RENDER: sidebar
+  ===================================================================== */
+  function setKbStatus(ready, collection, chunks) {
+    const pill = $('#kbStatusPill');
+    const dot = pill.querySelector('span');
+    $('#kbStatusText').textContent = ready ? 'Ready' : 'Loading';
+    pill.className = 'inline-flex items-center gap-1.5 text-[11px] font-bold px-2 py-1 rounded-full ' +
+            (ready
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300');
+    $('#kbCollection').textContent = collection || '—';
+  }
+
+  function setApiPill(ok, msg) {
+    const pill = $('#apiPill');
+    const dot = $('#apiDot');
+    const txt = $('#apiText');
+    if (ok) {
+      pill.className = 'hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+      dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+      txt.textContent = 'Connected';
+    } else {
+      pill.className = 'hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300';
+      dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500';
+      txt.textContent = msg ? short(msg, 40) : 'Offline';
+    }
+  }
+
+  function renderDocuments() {
+    const { documents } = state;
+    const empty = $('#docsEmpty');
+    const table = $('#docsTable');
+    const body  = $('#docsBody');
+    const select= $('#docSelect');
+    if (!documents.length) {
+      empty.classList.remove('hidden');
+      table.classList.add('hidden');
+      select.innerHTML = '<option value="">— none —</option>';
+      $('#btnReindex').disabled = true;
+      $('#btnDelete').disabled = true;
+      return;
+    }
+    empty.classList.add('hidden');
+    table.classList.remove('hidden');
+    body.innerHTML = documents.map(d => {
+      const dt = d.indexed_at ? new Date(d.indexed_at) : null;
+      const valid = dt && !isNaN(dt);
+      const dateLabel = valid
+              ? dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+              : '—';
+      const dateFull = valid
+              ? dt.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+              : 'Unknown';
+      const tip = esc(`${d.file_name}\nIndexed: ${dateFull}\nChunks: ${fmtNum(d.chunk_count)}`);
+      return `
+    <tr class="hover:bg-white/[0.06]">
+      <td class="px-3 py-2 border-b border-white/[0.07] text-white/90 text-[11px] font-medium whitespace-nowrap" title="${tip}">
+        <span class="inline-flex items-center gap-2">
+          <span class="shrink-0 text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-teal-500 text-white">pdf</span>
+          <span class="whitespace-nowrap">${esc(d.file_name)}</span>
+        </span>
+      </td>
+      <td class="px-2 py-2 border-b border-white/[0.07] text-center text-white/60 text-[11px] font-mono whitespace-nowrap" title="${tip}">${fmtNum(d.chunk_count)}</td>
+      <td class="px-3 py-2 border-b border-white/[0.07] text-right text-white/60 text-[11px] whitespace-nowrap" title="${tip}">${esc(dateLabel)}</td>
+    </tr>`;
+    }).join('');
+    const prev = select.value;
+    select.innerHTML = '<option value="">— none —</option>' +
+            documents.map(d => `<option value="${esc(d.file_name)}">${esc(d.file_name)}</option>`).join('');
+    if (documents.some(d => d.file_name === prev)) select.value = prev;
+    const has = !!select.value;
+    $('#btnReindex').disabled = !has;
+    $('#btnDelete').disabled  = !has;
+  }
+
+  /* =====================================================================
+     RENDER: results (funnel, trace, sources, context, debug)
+  ===================================================================== */
+  function renderResults(question, data) {
+    state.current = { question, ...data };
+    const tr = data.trace || {};
+    const firstSrc = (data.sources && data.sources[0]) || null;
+    const srcLabel = firstSrc ? `${firstSrc.metadata?.source ?? 'source'} • p.${firstSrc.metadata?.page ?? '-'}` : 'No source selected';
+    const tpl = `
+    <div class="space-y-4 fade-in">
+      <div class="flex justify-end">
+        <div class="max-w-[85%] sm:max-w-[75%] bg-[#0FA3A8] text-white text-[15px] leading-relaxed font-medium rounded-2xl rounded-br-md px-4 py-3 shadow-md shadow-teal-600/20">
+          ${esc(question)}
+          <span class="block text-right text-[11px] text-white/80 mt-1 font-normal">Just now</span>
+        </div>
+      </div>
+      <div class="rounded-2xl bg-[#F1F4F7] dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700 p-5">
+        <div class="flex items-center gap-2 mb-3">
+          <span class="w-6 h-6 rounded-full bg-teal-100 dark:bg-teal-500/20 grid place-items-center text-[12px]">◎</span>
+          <span class="text-sm font-bold text-teal-700 dark:text-teal-300">Local RAG System <span class="text-slate-500 dark:text-slate-400 font-semibold">• Answered</span></span>
+        </div>
+        <div class="prose prose-sm max-w-none text-slate-800 dark:text-slate-100 text-[15px] leading-relaxed">${mdToHtml(data.answer || '')}</div>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#E6F4F4] dark:bg-teal-500/15 text-slate-700 dark:text-teal-200 border border-teal-100 dark:border-teal-500/20">🔍 Retrieved: Hybrid (Vector + BM25)</span>
+        <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#E6F4F4] dark:bg-teal-500/15 text-slate-700 dark:text-teal-200 border border-teal-100 dark:border-teal-500/20">✦ Re-ranked: FlashRank</span>
+        <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#E6F4F4] dark:bg-teal-500/15 text-slate-700 dark:text-teal-200 border border-teal-100 dark:border-teal-500/20">📄 ${esc(srcLabel)}</span>
+        <button data-dl="${registerDownload('answer.md', data.answer || '', 'text/markdown')}" class="ml-auto text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800">📋 Download answer</button>
+      </div>
+    </div>
+    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">🕳️ Retrieval Funnel</h3>
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        ${funnelStage(tr.vector ?? 0, 'Vector')}
+        ${funnelStage(tr.bm25 ?? 0, 'BM25')}
+        ${funnelStage(tr.merged ?? 0, 'Merged')}
+        ${funnelStage(tr.reranked ?? 0, 'Reranked')}
+        ${funnelStage(tr.used ?? 0, 'Used')}
+      </div>
+    </div>
+    ${state.opts.context ? renderContext(data.context) : ''}
+    ${(data.sources && data.sources.length) ? renderSources(data.sources) : ''}
+    ${state.opts.debug ? renderDebug(data.debug || []) : ''}
+    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center gap-3">
+      <span class="text-sm font-semibold">Was this answer helpful?</span>
+      <button onclick="feedback('yes')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-semibold">👍 Yes</button>
+      <button onclick="feedback('no')"  class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-semibold">👎 No</button>
+    </div>`;
+    const target = $('#answerWrap') || $('#results');
+    target.innerHTML = tpl;
+  }
+
+  function funnelStage(num, label) {
+    return `<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-teal-50/70 dark:bg-teal-500/10 p-3 text-center">
+    <div class="text-xl font-extrabold text-teal-600 dark:text-teal-400">${fmtNum(num)}</div>
+    <div class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">${label}</div>
+  </div>`;
+  }
+
+  /* =====================================================================
+     RENDER: execution trace
+     Displays the detailed timings returned in result.trace. The Hybrid
+     Retrieval row is an aggregate; its three child rows are included in it.
+  ===================================================================== */
+  function renderTrace(tr, meta = {}) {
+    const n = value => Number(value ?? 0);
+    const total = n(tr.total) || (n(tr.t_retrieval) + n(tr.t_rerank) + n(tr.t_context) + n(tr.t_llm));
+    const pct = value => total > 0 ? Math.max(0, Math.min(100, (n(value) / total) * 100)) : 0;
+    const score = n(tr.top_score).toFixed(4);
+
+    const rows = [
+      {
+        stage: 'Hybrid Retrieval', time: tr.t_retrieval,
+        details: `${fmtNum(tr.vector)} vector · ${fmtNum(tr.bm25)} BM25 · ${fmtNum(tr.merged)} merged`,
+        parent: true
+      },
+      { stage: 'Vector Search', time: tr.t_vector, details: `${fmtNum(tr.vector)} matching results`, child: true },
+      { stage: 'BM25 Search', time: tr.t_bm25, details: `${fmtNum(tr.bm25)} matching results`, child: true },
+      { stage: 'Merge Results', time: tr.t_merge, details: `${fmtNum(tr.merged)} merged candidates`, child: true },
+      {
+        stage: 'FlashRank Re-ranking', time: tr.t_rerank,
+        details: `${fmtNum(tr.reranked)} candidates · top score ${score}`
+      },
+      {
+        stage: 'Context Builder', time: tr.t_context,
+        details: `${fmtNum(tr.used)} chunks selected for the prompt`
+      },
+      {
+        stage: 'Answer Generation', time: tr.t_llm,
+        details: `${fmtNum(meta.answerChars)} generated characters`
+      }
+    ];
+
+    const metric = (label, value, hint) => `
+      <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 p-3 min-w-0">
+        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">${esc(label)}</p>
+        <p class="mt-1 text-lg font-extrabold text-[#0B2F4A] dark:text-white font-mono">${esc(value)}</p>
+        <p class="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">${esc(hint)}</p>
+      </div>`;
+
+    return `
+    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2 mb-4">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Pipeline Overview</h3>
+        <span class="ml-auto inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-current"></span> Completed
+        </span>
+      </div>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        ${metric('Total Duration', fmtTime(total), 'End-to-end pipeline')}
+        ${metric('Hybrid Retrieval', fmtTime(tr.t_retrieval), `${fmtNum(tr.merged)} merged candidates`)}
+        ${metric('Re-ranked', fmtNum(tr.reranked), `Top score ${score}`)}
+        ${metric('Context Chunks', fmtNum(tr.used), 'Included in LLM context')}
+      </div>
+
+      <div class="mt-6 flex flex-wrap items-center gap-2">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Stage Breakdown</h3>
+        <span class="ml-auto text-[10px] text-slate-400 dark:text-slate-500">Duration and stage details</span>
+      </div>
+      <div class="overflow-x-auto mt-2">
+        <table class="w-full min-w-[560px] text-sm">
+          <thead class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+            <tr>
+              <th class="text-left py-2.5 font-semibold">Pipeline Stage</th>
+              <th class="text-right py-2.5 font-semibold">Duration</th>
+              <th class="text-left py-2.5 pl-4 font-semibold">Execution Details</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+            ${rows.map(r => {
+      const time = n(r.time);
+      const rowClass = r.parent
+              ? 'bg-teal-50/60 dark:bg-teal-500/[0.07] font-bold'
+              : (r.child ? 'rag-trace-child' : '');
+      return `<tr class="${rowClass}">
+                <td class="py-3 pr-3 ${r.parent ? 'text-[#0B2F4A] dark:text-teal-200' : 'font-medium text-slate-700 dark:text-slate-300'}">
+                  ${r.child ? '<span class="text-slate-300 dark:text-slate-600 mr-1">↳</span>' : ''}${esc(r.stage)}
+                </td>
+                <td class="py-3 text-right align-top">
+                  <span class="font-mono font-semibold text-teal-700 dark:text-teal-300">${fmtTime(time)}</span>
+                  <div class="rag-trace-bar mt-1.5 w-24 ml-auto"><span style="width:${pct(time).toFixed(1)}%"></span></div>
+                </td>
+                <td class="py-3 pl-4 text-xs text-slate-500 dark:text-slate-400">${esc(r.details)}</td>
+              </tr>`;
+    }).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+        <span>⏱️ <strong class="text-slate-700 dark:text-slate-200">Total:</strong> ${fmtTime(total)}</span>
+        <span>🤖 <strong class="text-slate-700 dark:text-slate-200">Model:</strong> <code class="font-mono">${esc(tr.model || meta.model || 'unknown')}</code></span>
+        <span>📄 <strong class="text-slate-700 dark:text-slate-200">Answer:</strong> ${fmtNum(meta.answerChars)} characters</span>
+      </div>
+      <p class="mt-3 text-[10px] leading-relaxed text-slate-400 dark:text-slate-500">Note: Hybrid Retrieval is an aggregate duration. Vector Search, BM25 Search and Merge Results are its nested operations and are not added again to the total pipeline duration.</p>
+    </div>`;
+  }
+
+  /* Render the latest query state inside the dedicated Execution Trace tab. */
+  function renderExecutionTrace(trace, question = '', meta = {}) {
+    const target = $('#executionTraceContent');
+    if (!target) return;
+
+    if (meta.status === 'running') {
+      target.innerHTML = `
+        <div class="rounded-2xl border border-teal-200 dark:border-teal-500/30 bg-white dark:bg-slate-900 p-6 shadow-sm">
+          <div class="flex items-center gap-3">
+            <span class="w-5 h-5 shrink-0 rounded-full border-2 border-teal-200 border-t-teal-600 animate-spin"></span>
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-slate-700 dark:text-slate-200">RAG pipeline is running</p>
+              <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Detailed execution metrics will appear here when the query completes.</p>
+            </div>
+          </div>
+          ${question ? `<p class="mt-4 rounded-xl bg-slate-50 dark:bg-slate-950 p-3 text-xs text-slate-600 dark:text-slate-300">${esc(question)}</p>` : ''}
+        </div>`;
+      return;
+    }
+
+    if (meta.status === 'error') {
+      target.innerHTML = `
+        <div class="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/5 p-5">
+          <p class="text-sm font-bold text-rose-700 dark:text-rose-300">❌ RAG pipeline failed</p>
+          <p class="mt-1 text-xs text-rose-600 dark:text-rose-400">${esc(meta.message || 'The query could not be completed.')}</p>
+          ${question ? `<p class="mt-3 rounded-xl bg-white/70 dark:bg-slate-950/60 p-3 text-xs text-slate-600 dark:text-slate-300">${esc(question)}</p>` : ''}
+        </div>`;
+      return;
+    }
+
+    if (!trace) {
+      target.innerHTML = `
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center shadow-sm">
+          <div class="text-2xl mb-2">⚙️</div>
+          <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Execution trace is ready</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Run a RAG query to view its detailed execution statistics.</p>
+        </div>`;
+      return;
+    }
+
+    if (!state.opts.trace) {
+      target.innerHTML = `
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-center shadow-sm">
+          <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Execution trace is hidden</p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Enable “Show execution trace” in Configuration to display the detailed timings.</p>
+        </div>`;
+      return;
+    }
+
+    const answerChars = meta.answerChars ?? (state.current?.answer || '').length;
+    const model = trace.model || state.current?.model || '';
+    target.innerHTML = `
+      ${question ? `<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-sm">
+        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Question</p>
+        <p class="mt-1 text-sm font-medium text-slate-700 dark:text-slate-200">${esc(question)}</p>
+      </div>` : ''}
+      ${renderTrace(trace, { answerChars, model })}`;
+  }
+
+  function renderSources(sources) {
+    const rows = sources.map(s => ({
+      file: s.metadata?.source ?? 'unknown',
+      page: s.metadata?.page ?? '-',
+      chunk: s.chunk_id ?? '-',
+      hybrid: Number(s.hybrid_score ?? 0),
+      rerank: Number(s.rerank_score ?? 0)
+    }));
+    const csv = 'File,Page,Chunk,Hybrid,Rerank\n' + rows.map(r =>
+            [r.file, r.page, r.chunk, r.hybrid.toFixed(4), r.rerank.toFixed(4)]
+                    .map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    return `<div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📚 Sources</h3>
+      <button data-dl="${registerDownload('sources.csv', csv, 'text/csv')}" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">⬇️ CSV</button>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+          <tr>
+            <th class="text-left py-2 font-semibold">File</th>
+            <th class="text-left py-2 font-semibold">Page</th>
+            <th class="text-left py-2 font-semibold">Chunk</th>
+            <th class="text-right py-2 font-semibold">Hybrid</th>
+            <th class="text-right py-2 font-semibold">Rerank</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+          ${rows.map(r => `<tr>
+            <td class="py-2 pr-2 truncate max-w-[200px]" title="${esc(r.file)}">${esc(r.file)}</td>
+            <td class="py-2 text-slate-500 dark:text-slate-400">${esc(r.page)}</td>
+            <td class="py-2 font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[100px]">${esc(r.chunk)}</td>
+            <td class="py-2 text-right font-mono">${r.hybrid.toFixed(4)}</td>
+            <td class="py-2 text-right font-mono">${r.rerank.toFixed(4)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  </div>`;
+  }
+
+  function renderContext(context) {
+    if (!context) return '';
+    const dlKey = registerDownload('context.md', context, 'text/markdown');
+    return `<details class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+    <summary class="flex items-center gap-2 cursor-pointer select-none">
+      <span class="chev text-slate-400">▶</span>
+      <span class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📄 Final Context Sent to LLM</span>
+    </summary>
+    <div class="mt-3">
+      <div class="flex justify-end mb-2">
+        <button data-dl="${dlKey}" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">⬇️ Download</button>
+      </div>
+      <pre class="bg-slate-950 text-slate-100 rounded-xl p-4 overflow-auto text-xs font-mono whitespace-pre-wrap max-h-80">${esc(context)}</pre>
+    </div>
+  </details>`;
+  }
+
+  function renderDebug(debug) {
+    if (!debug || !debug.length) return '';
+    const items = debug.map((d, i) => `
+    <div class="border-b border-slate-100 dark:border-slate-800 pb-3 last:border-0">
+      <div class="flex items-center gap-3 mb-1.5">
+        <span class="text-xs font-bold text-teal-600 dark:text-teal-400">Rank ${i + 1}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">page <code class="font-mono">${esc(d.metadata?.page ?? '-')}</code></span>
+        <span class="ml-auto text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">Hybrid ${(d.hybrid_score ?? 0).toFixed(3)}</span>
+        <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300">Rerank ${(d.rerank_score ?? 0).toFixed(3)}</span>
+      </div>
+      <pre class="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 text-xs font-mono whitespace-pre-wrap max-h-40 overflow-auto">${esc(d.text ?? '')}</pre>
+    </div>`).join('');
+    return `<details class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+    <summary class="flex items-center gap-2 cursor-pointer select-none">
+      <span class="chev text-slate-400">▶</span>
+      <span class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">🔍 Retrieval Debug</span>
+      <span class="ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">${debug.length} results</span>
+    </summary>
+    <div class="mt-4 space-y-3">${items}</div>
+  </details>`;
+  }
+
+  /* =====================================================================
+     HISTORY
+  ===================================================================== */
+  function addHistory(record) {
+    state.history.unshift(record);
+    if (state.history.length > 100) state.history.pop();
+    localStorage.setItem('rag.history', JSON.stringify(state.history));
+    renderHistory();
+    $('#histCount').textContent = state.history.length;
+  }
+
+  function renderHistory() {
+    const list = $('#historyList');
+    if (!state.history.length) {
+      list.innerHTML = `<div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+      No questions asked yet. Head over to the <strong>Ask</strong> tab to get started.
+    </div>`;
+      $('#histCount').textContent = '0';
+      return;
+    }
+    $('#histCount').textContent = state.history.length;
+    list.innerHTML = state.history.map((h, i) => `
+    <details class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden fade-in">
+      <summary class="flex items-center gap-3 px-4 py-3 cursor-pointer select-none hover:bg-slate-50 dark:hover:bg-slate-800/40">
+        <span class="chev text-slate-400">▶</span>
+        <span class="text-xs font-bold text-teal-600 dark:text-teal-400">Q${state.history.length - i}</span>
+        <span class="text-sm font-semibold truncate flex-1">${esc(h.question)}</span>
+        <span class="text-[11px] text-slate-400 dark:text-slate-500">${fmtTime(h.trace?.total ?? 0)}</span>
+      </summary>
+      <div class="px-4 pb-4 space-y-3">
+        <div class="rounded-xl bg-teal-50 dark:bg-teal-500/10 p-3 text-sm">
+          <span class="font-bold text-teal-700 dark:text-teal-300">🙋</span>
+          <span class="ml-1">${esc(h.question)}</span>
+        </div>
+        <div class="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 text-sm">
+          <span class="font-bold text-slate-600 dark:text-slate-300">🤖</span>
+          <div class="mt-1 prose prose-sm max-w-none">${mdToHtml(h.answer || '')}</div>
+        </div>
+        <div class="flex items-center gap-3 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+          <span>⏱️ ${fmtTime(h.trace?.total ?? 0)}</span>
+          <span>🤖 ${esc(h.trace?.model || 'unknown')}</span>
+          <span>Vector ${h.trace?.vector ?? 0}</span>
+          <span>→ Merged ${h.trace?.merged ?? 0}</span>
+          <span>→ Reranked ${h.trace?.reranked ?? 0}</span>
+          <span>→ Used ${h.trace?.used ?? 0}</span>
+          <button onclick="reuseQuestion(${i})" class="ml-auto text-xs font-semibold px-3 py-1.5 rounded-lg border border-teal-300 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-500/10">♻️ Reuse</button>
+        </div>
+      </div>
+    </details>`).join('');
+  }
+
+  window.reuseQuestion = function (idx) {
+    const rec = state.history[idx];
+    if (!rec) return;
+    $('#questionInput').value = rec.question;
+    switchTab('ask');
+    $('#questionInput').focus();
+  };
+
+  window.feedback = function (kind) {
+    showToast(kind === 'yes' ? 'Thanks for the feedback!' : 'Feedback recorded.', kind === 'yes' ? 'success' : 'info');
+  };
+
+  /* =====================================================================
+     ACTIONS
+  ===================================================================== */
+  async function runAsk() {
+    const question = $('#questionInput').value.trim();
+    if (!question) { showToast('Please enter a question first.', 'warn'); return; }
+    if (!$('#modelSelect').value) { showModelError(); return; }
+    hideModelError();
+    if (state.busy) return;
+    state.busy = true;
+    state.current = null;
+    setAskBusy(true);
+    renderExecutionTrace(null, question, { status: 'running' });
+
+    // ---- Two stacked containers: pipeline card (stays) + answer (below) ----
+    $('#results').innerHTML = `
+    <div id="stageCardWrap"></div>
+    <div id="answerWrap" class="space-y-6"></div>`;
+
+    // ---- Stage tree ----
+    const STAGES = [
+      { key: 'retrieval',     label: '🔍 Hybrid retrieval',      parent: null },
+      { key: 'vector_search', label: '🕸️ Vector Search',         parent: 'retrieval' },
+      { key: 'bm25_search',   label: '🏷️ BM25 Search',           parent: 'retrieval' },
+      { key: 'merged',        label: '🔀 Merged',                parent: 'retrieval' },
+      { key: 'rerank',        label: '🎯 FlashRank re-ranking',  parent: null },
+      { key: 'context',       label: '🧱 Building context',      parent: null },
+      { key: 'llm',           label: '🤖 Generating answer',     parent: null },
+    ];
+    const stageRow = (s) => `
+    <li data-stage="${s.key}" class="rag-stage-row ${s.parent ? 'child' : ''}">
+      <span class="rag-stage-icon" data-icon><span class="rag-stage-ring"></span></span>
+      <span class="rag-stage-name">${s.label}</span>
+      <span class="rag-stage-meta" data-meta></span>
+    </li>`;
+
+    // The progress card intentionally mirrors the standalone mock demo.
+    // Stage rows remain connected to the existing FastAPI SSE event names.
+    $('#stageCardWrap').innerHTML = `
+    <section class="rag-pipeline-card rounded-2xl border bg-white dark:bg-slate-900 shadow-sm" aria-live="polite" aria-label="RAG pipeline execution progress">
+      <div class="rag-pipeline-topline">
+        <span id="globalStatusIcon" class="rag-pipeline-spinner" aria-hidden="true"></span>
+        <span id="pipelineTitle" class="rag-pipeline-title">Running RAG pipeline…</span>
+        <span id="pipelineClock" class="rag-pipeline-clock">0.0s</span>
+        <button data-hide-stages class="rag-pipeline-hide hidden" type="button" title="Hide stage details">Hide ✕</button>
+      </div>
+
+      <div class="rag-pipeline-progress-track" role="progressbar" aria-label="Pipeline progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="pipelineProgressFill" class="rag-pipeline-progress-fill"></div>
+      </div>
+
+      <ul id="stageList" class="rag-stage-list">
+        ${STAGES.map(stageRow).join('')}
+      </ul>
+
+      <div id="pipelineTotalRow" class="rag-pipeline-total hidden">
+        <span aria-hidden="true">⏱️</span>
+        <span>Total pipeline time</span>
+        <span id="pipelineTotalTime" class="rag-pipeline-total-value">0.00s</span>
+      </div>
+
+      <div class="rag-pipeline-footer">
+        <span class="rag-pipeline-state">
+          <span id="pipelineStateLed" class="rag-pipeline-led live"></span>
+          <span id="pipelineStateText">Executing stages</span>
+        </span>
+        <span id="pipelineProgressLabel" class="rag-pipeline-progress-label">0 / 6 stages completed</span>
+      </div>
+    </section>`;
+
+    // ---- Live overall timer ----
+    const started = performance.now();
+    const timer = setInterval(() => {
+      const clock = $('#pipelineClock');
+      if (clock) clock.textContent = ((performance.now() - started) / 1000).toFixed(1) + 's';
+    }, 100);
+
+    // Progress milestones mirror the mock demo's visual rhythm. They are
+    // presentation milestones, not estimates of remaining server time.
+    const PROGRESS_MILESTONES = {
+      vector_search: 18,
+      bm25_search: 38,
+      merged: 48,
+      retrieval: 48,
+      rerank: 66,
+      context: 78,
+      llm: 100
+    };
+
+    function setPipelineProgress(percent) {
+      const value = Math.max(0, Math.min(100, Number(percent) || 0));
+      const fill = $('#pipelineProgressFill');
+      const track = fill?.parentElement;
+      if (fill) fill.style.width = value + '%';
+      if (track) track.setAttribute('aria-valuenow', String(Math.round(value)));
+      const completed = document.querySelectorAll('#stageList .rag-stage-row.done:not([data-stage="retrieval"])').length;
+      const label = $('#pipelineProgressLabel');
+      if (label) label.textContent = `${completed} / 6 stages completed`;
+    }
+
+    function setPipelineState(status) {
+      const icon = $('#globalStatusIcon');
+      const title = $('#pipelineTitle');
+      const led = $('#pipelineStateLed');
+      const text = $('#pipelineStateText');
+      if (!icon || !title || !led || !text) return;
+
+      icon.className = '';
+      led.className = 'rag-pipeline-led';
+      if (status === 'done') {
+        icon.className = 'rag-pipeline-global-check';
+        icon.textContent = '✓';
+        title.textContent = 'RAG pipeline completed';
+        title.style.color = '#059669';
+        led.classList.add('complete');
+        text.textContent = 'All stages completed';
+        setPipelineProgress(100);
+      } else if (status === 'error') {
+        icon.className = 'rag-pipeline-global-error';
+        icon.textContent = '!';
+        title.textContent = 'RAG pipeline failed';
+        title.style.color = '#E11D48';
+        led.classList.add('failed');
+        text.textContent = 'Execution failed';
+      } else {
+        icon.className = 'rag-pipeline-spinner';
+        title.textContent = 'Running RAG pipeline…';
+        title.style.color = '';
+        led.classList.add('live');
+        text.textContent = 'Executing stages';
+      }
+    }
+
+    function stageMeta(payload) {
+      const d = payload.details || {};
+      const time = Number(payload.time ?? 0).toFixed(2) + 's';
+      let hint = '';
+      switch (payload.stage) {
+        case 'retrieval':
+          hint = d.merged != null ? `${d.merged} results` : 'Hybrid search';
+          break;
+        case 'vector_search':
+        case 'bm25_search':
+          hint = d.hits != null ? `${d.hits} hits` : '';
+          break;
+        case 'merged':
+          hint = d.count != null ? `${d.count} hits` : '';
+          break;
+        case 'rerank':
+          hint = d.candidates != null
+                  ? `${d.candidates} · top ${Number(d.top_score ?? 0).toFixed(3)}`
+                  : '';
+          break;
+        case 'context':
+          hint = d.used != null ? `${d.used} chunks` : '';
+          break;
+        case 'llm':
+          hint = d.chars != null ? `${d.chars} chars` : '';
+          break;
+      }
+      return hint ? `${hint} · ${time}` : time;
+    }
+
+    function runningMeta(stage) {
+      return ({
+        retrieval: 'Hybrid search in progress…',
+        vector_search: 'Searching embeddings…',
+        bm25_search: 'Searching keywords…',
+        merged: 'Combining ranked results…',
+        rerank: 'Scoring retrieved candidates…',
+        context: 'Selecting relevant chunks…',
+        llm: 'Generating response…'
+      })[stage] || 'Processing…';
+    }
+
+    function updateStage(payload) {
+      const li = document.querySelector(`#stageList [data-stage="${payload.stage}"]`);
+      if (!li) {
+        console.warn('[stage] no DOM row for:', payload.stage);
+        return;
+      }
+
+      const icon = li.querySelector('[data-icon]');
+      const meta = li.querySelector('[data-meta]');
+      li.classList.remove('running', 'done', 'error');
+
+      if (payload.status === 'started') {
+        li.classList.add('running');
+        icon.innerHTML = '<span class="rag-stage-ring running"></span>';
+        meta.textContent = runningMeta(payload.stage);
+        return;
+      }
+
+      if (payload.status === 'error') {
+        li.classList.add('error');
+        icon.innerHTML = '<span class="rag-stage-fail">!</span>';
+        meta.textContent = payload.error || 'Failed';
+        setPipelineState('error');
+        return;
+      }
+
+      li.classList.add('done');
+      icon.innerHTML = '<span class="rag-stage-check">✓</span>';
+      meta.textContent = stageMeta(payload);
+      const milestone = PROGRESS_MILESTONES[payload.stage];
+      if (milestone != null) setPipelineProgress(milestone);
+    }
+
+    function addTotalRow(totalSeconds) {
+      const row = $('#pipelineTotalRow');
+      const value = $('#pipelineTotalTime');
+      if (!row || !value) return;
+      value.textContent = Number(totalSeconds || 0).toFixed(2) + 's';
+      row.classList.remove('hidden');
+    }
+
+    try {
+      const data = await askRagStream(question, updateStage);
+      clearInterval(timer);
+
+      // Complete the progress card using the server's final elapsed time.
+      const finalElapsed = Number(data.trace?.total ?? ((performance.now() - started) / 1000));
+      const clock = $('#pipelineClock');
+      if (clock) clock.textContent = finalElapsed.toFixed(1) + 's';
+      setPipelineState('done');
+      setPipelineProgress(100);
+      addTotalRow(data.trace?.total ?? finalElapsed);
+
+      // Small beat so the final tick + total are readable, then render answer BELOW
+      await new Promise(r => setTimeout(r, 250));
+      document.querySelector('[data-hide-stages]')?.classList.remove('hidden');
+      renderResults(question, data);
+      renderExecutionTrace(data.trace || {}, question, {
+        answerChars: (data.answer || '').length,
+        model: data.model || data.trace?.model || ''
+      });
+
+      addHistory({
+        id: 'q_' + Date.now(), ts: Date.now(), question,
+        answer: data.answer || '',
+        sources: data.sources || [],
+        context: data.context || '',
+        debug: data.debug || [],
+        trace: data.trace || {}
+      });
+      showToast('Answer ready', 'success');
+
+    } catch (e) {
+      clearInterval(timer);
+      document.querySelector('[data-hide-stages]')?.classList.remove('hidden');
+      setPipelineState('error');
+      renderExecutionTrace(null, question, { status: 'error', message: e.message });
+      // Keep the stage card (it shows which stage failed), render the error below it.
+      const errHtml = `
+      <div class="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/5 p-5">
+        <p class="text-sm font-bold text-rose-700 dark:text-rose-300">❌ Pipeline failed</p>
+        <p class="mt-1 text-xs text-rose-600 dark:text-rose-400 font-mono">${esc(e.message)}</p>
+      </div>`;
+      const target = document.getElementById('answerWrap') || $('#results');
+      target.innerHTML = errHtml;
+      showToast('Query failed: ' + e.message, 'error');
+    } finally {
+      state.busy = false;
+      setAskBusy(false);
+    }
+  }
+
+  function setAskBusy(b) {
+    $('#btnAsk').disabled = b;
+    $('#askSpinner').classList.toggle('hidden', !b);
+    $('#askLabel').textContent = b ? 'Running…' : '🚀 Ask RAG';
+  }
+
+  async function doReindex() {
+    const file = $('#docSelect').value;
+    if (!file) return;
+    if (state.busy) return;
+    state.busy = true;
+    showToast(`Reindexing ${file}…`, 'info');
+    try {
+      await api(`/documents/${encodeURIComponent(file)}/reindex`, { method: 'POST' });
+      showToast(`Reindexed: ${file}`, 'success');
+      await loadDocuments(); await loadStatus();
+    } catch (e) { showToast('Reindex failed: ' + e.message, 'error'); }
+    finally { state.busy = false; }
+  }
+
+  async function doDelete() {
+    const file = $('#docSelect').value;
+    if (!file) return;
+    if (!confirm(`Delete "${file}" and its source PDF?`)) return;
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      await api(`/documents/${encodeURIComponent(file)}?delete_file=true`, { method: 'DELETE' });
+      showToast(`Deleted: ${file}`, 'success');
+      await loadDocuments(); await loadStatus();
+    } catch (e) { showToast('Delete failed: ' + e.message, 'error'); }
+    finally { state.busy = false; }
+  }
+
+  async function doUpload() {
+    const file = $('#fileInput').files[0];
+    if (!file) { showToast('Choose a PDF first.', 'warn'); return; }
+    if (state.busy) return;
+    state.busy = true;
+    const btn = $('#btnIndex');
+    btn.disabled = true; btn.textContent = 'Indexing…';
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await api('/documents/upload', { method: 'POST', body: fd });
+      if (res && res.skipped) showToast('Document already indexed.', 'info');
+      else showToast(`Indexed ${file.name}`, 'success');
+      $('#fileInput').value = '';
+      $('#fileName').textContent = 'No file selected';
+      await loadDocuments(); await loadStatus();
+    } catch (e) { showToast('Upload failed: ' + e.message, 'error'); }
+    finally { state.busy = false; btn.disabled = false; btn.textContent = 'Index Document'; }
+  }
+
+  async function doReloadKB() {
+    if (state.busy) return;
+    state.busy = true;
+    showToast('Reloading Knowledge Base…', 'info');
+    try {
+      await api('/reload', { method: 'POST' });
+      await loadStatus(); await loadDocuments();
+      showToast('Knowledge Base reloaded ✅', 'success');
+    } catch (e) { showToast('Reload failed: ' + e.message, 'error'); }
+    finally { state.busy = false; }
+  }
+
+  /* =====================================================================
+     UI WIRING
+  ===================================================================== */
+  function switchTab(name) {
+    $$('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    $('#panel-ask').classList.toggle('hidden', name !== 'ask');
+    $('#panel-history').classList.toggle('hidden', name !== 'history');
+    $('#panel-trace').classList.toggle('hidden', name !== 'trace');
+    localStorage.setItem('rag.tab', name);
+  }
+
+  function buildChips() {
+    $('#chips').innerHTML = EXAMPLES.map((q, i) =>
+            `<button data-chip="${i}" class="text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-300 dark:border-slate-700 hover:border-teal-400 hover:bg-teal-50 dark:hover:bg-teal-500/10 transition">${esc(short(q, 30))}</button>`
+    ).join('');
+    $$('#chips [data-chip]').forEach(b => b.addEventListener('click', () => {
+      $('#questionInput').value = EXAMPLES[Number(b.dataset.chip)];
+      $('#questionInput').focus();
+    }));
+  }
+
+  function bindOpts() {
+    ['debug', 'context', 'trace'].forEach(k => {
+      const el = $('#opt' + k[0].toUpperCase() + k.slice(1));
+      el.checked = state.opts[k];
+      el.addEventListener('change', () => {
+        state.opts[k] = el.checked;
+        localStorage.setItem('rag.opt.' + k, JSON.stringify(el.checked));
+
+        // Keep the dedicated Execution Trace tab in sync with Display Options.
+        if (k === 'trace') {
+          if (state.current?.trace) {
+            renderExecutionTrace(state.current.trace, state.current.question, {
+              answerChars: (state.current.answer || '').length,
+              model: state.current.model || state.current.trace?.model || ''
+            });
+          } else if (state.busy) {
+            renderExecutionTrace(null, $('#questionInput').value.trim(), { status: 'running' });
+          } else {
+            renderExecutionTrace(null);
+          }
+        }
+      });
+    });
+  }
+
+  function applyTheme(dark) {
+    document.documentElement.classList.toggle('dark', dark);
+    $('#themeIcon').textContent = dark ? '☀️' : '🌙';
+    $('#themeLabel').textContent = dark ? 'Light' : 'Dark';
+    localStorage.setItem('rag.theme', dark ? 'dark' : 'light');
+  }
+
+  function toggleSidebar(open) {
+    const s = $('#sidebar');
+    s.classList.toggle('-translate-x-full', !open);
+    $('#backdrop').classList.toggle('hidden', !open);
+  }
+
+  function bindUI() {
+    // theme
+    const savedTheme = localStorage.getItem('rag.theme');
+    applyTheme(savedTheme ? savedTheme === 'dark' : false); // default Light to match reference design
+    $('#themeToggle').addEventListener('click', () => applyTheme(!document.documentElement.classList.contains('dark')));
+
+    // sidebar
+    $('#btnMenu').addEventListener('click', () => toggleSidebar(true));
+    $('#btnCloseSidebar').addEventListener('click', () => toggleSidebar(false));
+    $('#backdrop').addEventListener('click', () => toggleSidebar(false));
+    $('#modelSelect').addEventListener('change', () => {
+      const v = $('#modelSelect').value;
+      if (v) { localStorage.setItem('rag.model', v); hideModelError(); }
+      else localStorage.removeItem('rag.model');
+    });
+    $('#btnCloseModelError').addEventListener('click', hideModelError);
+    $('#btnSelectModel').addEventListener('click', () => {
+      if (window.innerWidth < 1024) toggleSidebar(true);
+      $('#modelSelect').focus();
+    });
+
+    // tabs
+    $$('[data-tab]').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+    switchTab('ask'); // always start on clean main page after refresh
+    // hide stage card
+    document.addEventListener('click', e => {
+      if (e.target.closest('[data-hide-stages]')) {
+        document.getElementById('stageCardWrap')?.remove();
+      }
+    });
+    // ask
+    $('#btnAsk').addEventListener('click', runAsk);
+    $('#btnClearQuestion').addEventListener('click', () => { $('#questionInput').value = ''; $('#questionInput').focus(); });
+    $('#questionInput').addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); runAsk(); }
+    });
+
+    // docs
+    $('#docSelect').addEventListener('change', () => {
+      const has = !!$('#docSelect').value;
+      $('#btnReindex').disabled = !has;
+      $('#btnDelete').disabled  = !has;
+    });
+    $('#btnReindex').addEventListener('click', doReindex);
+    $('#btnDelete').addEventListener('click', doDelete);
+    $('#btnRefreshDocs').addEventListener('click', () => { loadDocuments(); loadStatus(); });
+
+    // upload
+    $('#fileInput').addEventListener('change', () => {
+      const f = $('#fileInput').files[0];
+      $('#fileName').textContent = f ? f.name : 'No file selected';
+    });
+    $('#btnIndex').addEventListener('click', doUpload);
+
+    // reload / clear
+    $('#btnReload').addEventListener('click', doReloadKB);
+    $('#btnClearHistory').addEventListener('click', () => {
+      if (!confirm('Clear all chat history?')) return;
+      state.history = [];
+      localStorage.removeItem('rag.history');
+      renderHistory();
+      showToast('History cleared', 'success');
+    });
+
+    // refresh status
+    $('#btnRefresh').addEventListener('click', async () => { await loadStatus(); await loadDocuments(); });
+
+    // api base
+    const api = $('#apiBase');
+    api.value = state.apiBase;
+    api.addEventListener('change', () => {
+      state.apiBase = api.value.trim() || DEFAULT_API;
+      localStorage.setItem('rag.apiBase', state.apiBase);
+      api.value = state.apiBase;
+      loadStatus(); loadDocuments();
+    });
+    api.addEventListener('keydown', e => { if (e.key === 'Enter') api.blur(); });
+
+    // display opts
+    bindOpts();
+  }
+
+  /* =====================================================================
+     BOOT
+  ===================================================================== */
+  function cleanMainPage() {
+    const qi = $('#questionInput');
+    if (qi) qi.value = '';
+    const r = $('#results');
+    if (r) r.innerHTML = '';
+    state.current = null;
+    renderExecutionTrace(null);
+  }
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    state.history = JSON.parse(localStorage.getItem('rag.history') || '[]');
+    cleanMainPage();
+    switchTab('ask');
+    renderHistory();
+  });
+  (function boot() {
+    bindUI();
+    buildChips();
+    cleanMainPage();
+    renderHistory();
+    // Load in parallel; failures are shown inline.
+    loadStatus();
+    loadModels();
+    loadDocuments();
+    // Periodic status ping
+    setInterval(loadStatus, 30_000);
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+{
+  "documents": [
+    {
+      "file_name": "Class-10-Ncert-Book-Science.pdf",
+      "file_path": "knowledge\\Class-10-Ncert-Book-Science.pdf",
+      "document_hash": "1c778f1b2a0836ad78f544a1071a3836ed43ce44f0bf9fc888b7096549f6ae3e",
+      "chunk_count": 647,
+      "indexed_at": "2026-12-13T07:21:50.396149"
+    },
+    {
+      "file_name": "Class-9-Ncert-Book-Science.pdf",
+      "file_path": "knowledge\\Class-9-Ncert-Book-Science.pdf",
+      "document_hash": "20647e10e3713c9939b15f120dfe0cdb9e125de7bcd4ac71cb656e5db4e5db9f",
+      "chunk_count": 495,
+      "indexed_at": "2026-12-13T07:22:26.730658"
+    },
+    {
+      "file_name": "Class-10-Ncert-Book-Social-Science.pdf",
+      "file_path": "knowledge\\Class-10-Ncert-Book-Social-Science.pdf",
+      "document_hash": "4ca505ec738e9fe8dbe73147ec9e904e92d8638bacc7d7cdb94db724071acaf2",
+      "chunk_count": 1341,
+      "indexed_at": "2026-12-13T15:09:27.880387"
+    },
+    {
+      "file_name": "Class-9-Ncert-Book-Social-Science.pdf",
+      "file_path": "knowledge\\Class-9-Ncert-Book-Social-Science.pdf",
+      "document_hash": "81d83872d0f98dd682bd7e7da2f6a5292b8d754f3c8f5eefbdcb6b6d74578050",
+      "chunk_count": 1272,
+      "indexed_at": "2026-12-13T15:17:12.567742"
+    },
+    {
+      "file_name": "Class-11-Ncert-Book-Chemistry.pdf",
+      "file_path": "knowledge\\Class-11-Ncert-Book-Chemistry.pdf",
+      "document_hash": "603fd000b8dff0826b587248b4c2a3eaf22db21729792546cd56a0712adb9f58",
+      "chunk_count": 6142,
+      "indexed_at": "2026-12-13T15:33:52.578430"
+    },
+    {
+      "file_name": "Class-11-Ncert-Book-Physics.pdf",
+      "file_path": "knowledge\\Class-11-Ncert-Book-Physics.pdf",
+      "document_hash": "a2cc63d639f154ae4b4238580afc0c957d43f94457d8068e7acd3e4872aa5c43",
+      "chunk_count": 5586,
+      "indexed_at": "2026-12-13T15:38:59.114358"
+    }
+  ]
+}
