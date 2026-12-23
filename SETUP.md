@@ -71,14 +71,44 @@ python -c "import fastapi, streamlit, langchain_chroma, flashrank; print('Depend
 
 ## Step 4 — Configure `.env`
 
-Copy the template:
+The `.env.example` file is a complete template containing every environment
+setting used by the project. Copy it to `.env` before starting the application:
 
 ```powershell
-Copy-Item .env.example .env   # Windows
+# Windows PowerShell
+Copy-Item -Path .env.example -Destination .env
 ```
 
 ```bash
-cp .env.example .env          # macOS / Linux
+# macOS / Linux
+cp .env.example .env
+```
+
+To replace an existing `.env` and restore every entry to the example defaults,
+use the appropriate command:
+
+```powershell
+# Windows PowerShell
+Copy-Item -Path .env.example -Destination .env -Force
+```
+
+```bash
+# macOS / Linux
+cp -f .env.example .env
+```
+
+> The copy commands preserve all section headings and comments. Open `.env`
+> and edit only the values you need to change. Never commit `.env`; it may
+> contain private URLs or API keys.
+
+To verify that `.env` was created with the desired entries:
+
+```powershell
+Get-Content .env
+```
+
+```bash
+cat .env
 ```
 
 **Running Ollama locally?** Keep the defaults — nothing to edit. **Running Ollama on Colab?** Change only these two lines, using the `PUBLIC_URL` from Cell 2 of the notebook:
@@ -112,8 +142,8 @@ RAG_COLLECTION_NAME=knowledge_base
 # Hybrid retrieval
 RAG_VECTOR_TOP_K=10
 RAG_BM25_TOP_K=10
-RAG_VECTOR_WEIGHT=0.7
-RAG_BM25_WEIGHT=0.3
+RAG_VECTOR_WEIGHT=0.85
+RAG_BM25_WEIGHT=0.15
 RAG_MIN_HYBRID_SCORE=0.20
 
 # Re-ranking and context

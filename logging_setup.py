@@ -1,11 +1,8 @@
-"""Centralized application logging for FastAPI, Uvicorn, HTTPX and MCP.
+"""Configure shared console and rotating-file logging for the application.
 
-Place this module in the project root (next to main.py). Configure it once in
-main.py after loading .env and before importing/starting the application.
-
-All loggers (agent-ui, MCPManager, uvicorn.*, httpx/httpx2, openai, etc.)
-propagate to the root logger, which owns one console handler and one rotating
-file handler. Relative log paths are resolved against PROJECT_ROOT.
+Call :func:`setup_logging` once after environment variables are loaded. Named
+loggers created with :func:`get_logger` propagate to the shared root logger.
+Relative log-file paths are resolved from the project root.
 """
 
 from __future__ import annotations
@@ -20,6 +17,8 @@ from pathlib import Path
 PathLike = str | os.PathLike[str]
 PROJECT_ROOT = Path(__file__).resolve().parent
 
+# Fix the accidental extra space in the original format before constructing
+# the formatter used by all shared handlers.
 LOG_FORMAT = "% (asctime)s | %(levelname)-8s | %(name)s | %(message)s".replace(
     "% ", "%"
 )
@@ -31,8 +30,8 @@ _HANDLER_MARKER = "_localai_shared_handler"
 _CONFIG_MARKER = "_localai_shared_config"
 _LOCK = threading.RLock()
 
-# These loggers normally install their own handlers (especially Uvicorn).
-# Clear those handlers so their records flow to the same root handlers.
+# These libraries can install their own handlers. They are normalized so
+# every application record uses the same console and file format.
 _EXTERNAL_LOGGER_NAMES = (
     "uvicorn",
     "httpx",
@@ -43,15 +42,26 @@ _EXTERNAL_LOGGER_NAMES = (
 
 
 class _LoggerNameFilter(logging.Filter):
-    """Ensure the formatter always has the logger name available."""
+    """Keep logger-name formatting behavior explicit for shared handlers."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        # %(name)s is used directly by the formatter; this filter also makes
-        # this module easy to extend with additional record metadata later.
+        # The root formatter already supplies ``record.name``. Returning True
+        # accepts the record and leaves it available for future filter rules.
         return True
 
 
 def _level_number(level: str | int | None) -> int:
+    """Convert a configured log level to its integer logging constant.
+
+    Args:
+        level: A logging constant or a case-insensitive level name.
+
+    Returns:
+        int: Numeric logging level accepted by logging handlers and loggers.
+
+    Raises:
+        TypeError: If the value is not a string or integer, or is not valid.
+    """
     if level is not None and not isinstance(level, (str, int)):
         raise TypeError("level must be a string or integer")
     if isinstance(level, int):
@@ -68,7 +78,18 @@ def resolve_log_path(
     *,
     project_root: PathLike | None = None,
 ) -> Path:
-    """Resolve relative log paths from the project root, never CWD."""
+    """Resolve a log path without depending on the current working directory.
+
+    Args:
+        log_file: Explicit file path, or ``None`` to read ``LOG_FILE``.
+        project_root: Optional base directory for relative paths.
+
+    Returns:
+        Path: Absolute, normalized log-file path.
+
+    Raises:
+        ValueError: If the resolved file name is empty.
+    """
     raw = os.getenv("LOG_FILE", DEFAULT_LOG_FILE) if log_file is None else str(log_file)
     if not str(raw).strip():
         raise ValueError("log_file cannot be empty; pass None to use LOG_FILE/default")
@@ -82,11 +103,15 @@ def resolve_log_path(
 
 
 def _clear_handlers(logger: logging.Logger) -> None:
-    """Detach existing handlers without closing process-wide stdio streams."""
+    """Detach and close handlers owned by one logger.
+
+    Args:
+        logger: Logger whose existing handlers should be removed.
+    """
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
-        # StreamHandler.close() does not close sys.stdout/sys.stderr, but custom
-        # handlers may own resources. Closing is appropriate after detaching.
+        # Closing an attached resource is safe after detaching the handler.
+        # Standard stream handlers do not close process-wide stdout or stderr.
         try:
             handler.close()
         except Exception:
@@ -96,7 +121,11 @@ def _clear_handlers(logger: logging.Logger) -> None:
 
 
 def _normalize_external_loggers(level: int) -> None:
-    """Route Uvicorn/HTTP client records to root using our common handlers."""
+    """Route known third-party loggers through the shared root handlers.
+
+    Args:
+        level: Numeric level retained for API compatibility and future use.
+    """
     logger_names: set[str] = set(_EXTERNAL_LOGGER_NAMES)
 
     # Include any Uvicorn sub-loggers already created by Uvicorn's CLI config.
@@ -123,8 +152,19 @@ def setup_logging(
 ) -> logging.Logger:
     """Configure one shared root handler set for the whole process.
 
-    Call once from main.py after load_dotenv(). Subsequent calls with identical
-    settings are safe and will not add duplicate handlers.
+    Args:
+        level: Logging level name or integer.
+        log_file: Console and file settings, or ``None`` to use environment.
+        project_root: Base directory used to resolve relative log paths.
+        console: Whether to write log messages to standard output.
+        max_bytes: Maximum size of the log file before rotation.
+        backup_count: Number of older log files to retain.
+
+    Returns:
+        logging.Logger: Configured process root logger.
+
+    Notes:
+        Repeated calls with identical settings reuse the existing handlers.
     """
     numeric_level = _level_number(level)
     raw_log_file = (
@@ -205,7 +245,17 @@ def setup_logging(
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Return a named logger; it inherits the shared root configuration."""
+    """Return a named logger that sends records to the shared root logger.
+
+    Args:
+        name: Python module or component name.
+
+    Returns:
+        logging.Logger: Logger configured to propagate to the process root.
+
+    Raises:
+        ValueError: If ``name`` is empty or contains only whitespace.
+    """
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Logger name must be a non-empty string")
 
@@ -219,6 +269,14 @@ def get_logger(name: str) -> logging.Logger:
     return logger
 
 
-# Backward-compatible alias.
 def configure_logging(*args, **kwargs) -> logging.Logger:
+    """Provide a backward-compatible alias for :func:`setup_logging`.
+
+    Args:
+        *args: Positional arguments forwarded to ``setup_logging``.
+        **kwargs: Keyword arguments forwarded to ``setup_logging``.
+
+    Returns:
+        logging.Logger: Configured process root logger.
+    """
     return setup_logging(*args, **kwargs)

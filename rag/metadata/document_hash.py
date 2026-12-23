@@ -1,27 +1,7 @@
-"""
-Document Hash Utilities
+"""Create stable SHA-256 hashes for documents and text chunks.
 
-Provides stable hashing functions used for:
-
-- Duplicate Document Detection
-- Registry Management
-- Reindex Validation
-- Change Detection
-
-Hashing Strategy
-----------------
-
-Document Hash
-    SHA256(file_bytes)
-
-Chunk Hash
-    SHA256(chunk_text)
-
-The document hash uniquely identifies
-a specific version of a file.
-
-If file contents change,
-the hash changes.
+Document hashes identify exact file contents. Chunk hashes identify normalized
+text so duplicate or unchanged text can be detected consistently.
 """
 
 from __future__ import annotations
@@ -34,46 +14,36 @@ from logging_setup import get_logger
 logger = get_logger(__name__)
 
 
-# ==========================================================
-# FILE HASHING
-# ==========================================================
-
-
 def calculate_document_hash(
     file_path: str,
     chunk_size: int = 8192,
 ) -> str:
-    """
-    Generate a deterministic SHA-256 digest from the file's raw bytes.
+    """Calculate a SHA-256 hash from a file's raw bytes.
 
-    Reading in fixed-size blocks avoids loading large PDFs or other documents
-    entirely into memory. The document hash represents exact file contents,
-    not the parsed text, so formatting or encoding changes also change identity.
+    The file is read in blocks to avoid loading large documents into memory.
+    The hash represents the original bytes, not parsed text. Therefore, any
+    byte-level change produces a different document hash.
 
     Args:
-        file_path:
-            Full path to document.
-
-        chunk_size:
-            Bytes to read at a time.
+        file_path: Path to the document.
+        chunk_size: Number of bytes to read in each block.
 
     Returns:
-        SHA256 hash string.
-    """
+        A 64-character hexadecimal SHA-256 hash.
 
+    Raises:
+        FileNotFoundError: If ``file_path`` does not exist.
+    """
     path = Path(file_path)
 
     if not path.exists():
         raise FileNotFoundError(f"Document not found: {file_path}")
 
-    # Incrementally feeding the digest preserves byte order and makes the
-    # result independent of the host machine's available memory.
+    # Reading one block at a time keeps memory usage low while preserving
+    # the exact byte order used to build the digest.
     sha256 = hashlib.sha256()
 
-    with open(
-        path,
-        "rb",
-    ) as fp:
+    with open(path, "rb") as fp:
         while True:
             chunk = fp.read(chunk_size)
 
@@ -82,124 +52,82 @@ def calculate_document_hash(
 
             sha256.update(chunk)
 
-    document_hash = sha256.hexdigest()
+    digest = sha256.hexdigest()
 
     logger.debug(f"Document hash calculated for {path.name}")
 
-    return document_hash
-
-
-# ==========================================================
-# TEXT HASHING
-# ==========================================================
+    return digest
 
 
 def calculate_text_hash(
     text: str,
 ) -> str:
-    """
-    Generate a deterministic SHA-256 digest for normalized text.
+    """Calculate a SHA-256 hash for normalized text.
 
-    Used for:
-        - Chunk deduplication
-        - Context validation
+    Line endings and surrounding whitespace are normalized first. The text's
+    remaining characters determine the hash.
 
     Args:
-        text:
-            Chunk text.
+        text: Text to hash.
 
     Returns:
-        SHA256 hash string.
+        A 64-character hexadecimal SHA-256 hash.
     """
-
-    # Normalize line endings before hashing while leaving other text content
-    # unchanged. Trimming surrounding whitespace avoids false differences
-    # from indentation or chunk boundary padding.
+    # Convert all line-ending styles to one form and ignore whitespace added
+    # only at the beginning or end of the text.
     normalized_text = text.strip().replace("\r\n", "\n").replace("\r", "\n")
 
     return hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
 
 
-# ==========================================================
-# CHUNK HASHING
-# ==========================================================
-
-
 def calculate_chunk_hash(
     chunk_text: str,
 ) -> str:
-    """
-    Generate a stable hash for one text chunk.
+    """Generate a normalized SHA-256 hash for one text chunk.
 
-    This wrapper preserves a semantic chunk-specific API while delegating all
-    normalization and digest behavior to calculate_text_hash.
+    This function is a chunk-specific name for the shared text hashing logic.
 
     Args:
-        chunk_text:
-            Chunk content.
+        chunk_text: Content of the text chunk.
 
     Returns:
-        Chunk hash.
+        A 64-character hexadecimal SHA-256 hash.
     """
-
     return calculate_text_hash(chunk_text)
-
-
-# ==========================================================
-# FILE COMPARISON
-# ==========================================================
 
 
 def documents_are_equal(
     file_path_a: str,
     file_path_b: str,
 ) -> bool:
-    """
-    Compare two files by their SHA-256 document digests.
+    """Return whether two files contain identical bytes.
 
     Args:
-        file_path_a:
-            First document.
-
-        file_path_b:
-            Second document.
+        file_path_a: Path to the first document.
+        file_path_b: Path to the second document.
 
     Returns:
-        True if identical.
+        ``True`` when both files have the same SHA-256 hash; otherwise ``False``.
     """
-
-    # Hashing both files avoids retaining or comparing their full contents.
-    return calculate_document_hash(file_path_a) == calculate_document_hash(file_path_b)
-
-
-# ==========================================================
-# HASH SHORTENER
-# ==========================================================
+    hash_a = calculate_document_hash(file_path_a)
+    hash_b = calculate_document_hash(file_path_b)
+    return hash_a == hash_b
 
 
 def short_hash(
     hash_value: str,
     length: int = 12,
 ) -> str:
-    """
-    Return a shortened hash for logs and human-readable UI labels.
+    """Return a shortened hash for logs or user interface labels.
 
-    Short hashes are display aids only and must not be used for identity,
-    deduplication, or collision-sensitive comparisons.
-
-    Example:
-
-        a8d92f5aa8d2
+    Shortened hashes are display aids only. Do not use them for identity,
+    deduplication, or any other comparison that requires unique values.
 
     Args:
-        hash_value:
-            Full SHA hash.
-
-        length:
-            Visible characters.
+        hash_value: Full hash to shorten.
+        length: Maximum number of characters to return.
 
     Returns:
-        Short hash.
+        The first ``length`` characters of ``hash_value``.
     """
-
     return hash_value[:length]

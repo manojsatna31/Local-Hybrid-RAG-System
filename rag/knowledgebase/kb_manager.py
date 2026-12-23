@@ -1,8 +1,8 @@
 """
-Knowledge Base Manager
+Knowledge base lifecycle manager.
 
-Responsible for managing the lifecycle
-of the RAG knowledge base.
+This module coordinates loading, rebuilding, resetting, and document-level
+operations for the RAG knowledge base.
 """
 
 import os
@@ -19,17 +19,19 @@ logger = get_logger(__name__)
 
 class KBManager:
     """
-    Coordinate knowledge-base loading and document lifecycle operations.
+    Manage the knowledge base and its document lifecycle.
 
-    The lock prevents duplicate concurrent initial loads, while the ready and
-    loading flags expose state to the RAG service and UI.
+    A lock prevents concurrent initial loads. The ``ready`` and ``loading``
+    flags report the current state to callers and the user interface.
     """
 
     def __init__(self):
+        """Initialize the repository, ingestion service, and document registry."""
+
         self.documents_path = os.getenv("RAG_DOCUMENTS_PATH", "./knowledge")
 
-        # The repository and ingestion service share one Chroma instance so
-        # writes, counts, deletes, and retrieval see the same collection.
+        # Share one repository instance so ingestion and deletion operate on
+        # the same Chroma collection.
         self.repository = ChromaRepository()
         self.ingestion_service = IngestionService(chroma_repository=self.repository)
 
@@ -41,21 +43,31 @@ class KBManager:
 
     def list_documents(self) -> list[dict]:
         """
-        Return all indexed documents.
+        Return the documents known to the metadata registry.
+
+        Returns:
+            list[dict]: Registry entries for indexed documents.
         """
         return self.registry.list_documents()
 
     def registry_stats(self) -> dict:
         """
-        Registry statistics.
-        """
+        Return document and chunk totals from the metadata registry.
 
+        Returns:
+            dict: Registry statistics.
+        """
         return self.registry.stats()
 
     def add_document(self, file_path: str) -> dict:
         """
-        Add a new document without
-            rebuilding the knowledge base.
+        Add one document to the existing knowledge base.
+
+        Args:
+            file_path: Path to the document to ingest.
+
+        Returns:
+            dict: Status and ingestion details returned by the ingestion service.
         """
         logger.info(f"Adding document: {file_path}")
         result = self.ingestion_service.ingest_file(file_path)
@@ -63,12 +75,15 @@ class KBManager:
 
     def remove_document(self, file_name: str, delete_file: bool = False) -> dict:
         """
-        Remove a document from:
+        Remove a document from the registry and vector store.
 
-        - Registry
-        - ChromaDB
+        Args:
+            file_name: File name used to find the registered document.
+            delete_file: Whether to delete the source file from disk.
+
+        Returns:
+            dict: Deletion status, removed chunk count, and source-file status.
         """
-
         document = self.registry.get_document_by_name(file_name)
 
         if not document:
@@ -85,15 +100,12 @@ class KBManager:
         logger.info(f"Deleted {deleted_chunks} chunks from {file_name}")
 
         if delete_file and file_path:
-            # Prefer the registry's stored path for deletion, but retain a
-            # knowledge-directory fallback for older or migrated entries.
-            pdf_path = Path("knowledge") / file_name
-            pdf_path.parent.mkdir(parents=True, exist_ok=True)
-            pdf_path = Path(file_path)
-            if pdf_path.exists():
-                pdf_path.unlink()
+            # Delete the source at the path saved in the document registry.
+            source_path = Path(file_path)
+            if source_path.exists():
+                source_path.unlink()
                 file_deleted = True
-                logger.info(f"Deleted file: {pdf_path}")
+                logger.info(f"Deleted file: {source_path}")
 
         return {
             "status": "deleted",
@@ -103,9 +115,15 @@ class KBManager:
 
     def reindex_document(self, file_name: str) -> dict:
         """
-        Rebuild a single document.
-        """
+        Remove and ingest one document again.
 
+        Args:
+            file_name: File name of the document to reindex.
+
+        Returns:
+            dict: ``not_found`` when the registry has no matching document,
+            otherwise the result returned by the ingestion service.
+        """
         document = self.registry.get_document_by_name(file_name)
 
         if not document:
@@ -119,10 +137,15 @@ class KBManager:
 
     def ensure_loaded(self) -> bool:
         """
-        Load knowledge base if empty.
+        Load the knowledge base if it is not already ready.
+
+        If the vector store already contains chunks, the existing collection is
+        reused. Otherwise, documents in ``documents_path`` are ingested.
 
         Returns:
-            bool
+            bool: ``True`` when loading is complete or the base is already
+            ready; ``False`` when loading conflicts with another operation or
+            fails.
         """
         with self._lock:
             if self.ready:
@@ -163,10 +186,10 @@ class KBManager:
 
     def rebuild(self) -> bool:
         """
-        Completely rebuild the knowledge base.
+        Delete and rebuild the complete knowledge base.
 
         Returns:
-            bool
+            bool: ``True`` on success; ``False`` if rebuilding fails.
         """
         try:
             logger.info("Rebuilding knowledge base.")
@@ -189,7 +212,7 @@ class KBManager:
 
     def reset(self) -> None:
         """
-        Clear readiness state.
+        Mark the knowledge base as not ready without deleting stored data.
         """
         self.ready = False
 
@@ -197,7 +220,11 @@ class KBManager:
 
     def stats(self) -> dict:
         """
-        Knowledge base statistics.
+        Return a combined view of runtime and registry statistics.
+
+        Returns:
+            dict: Readiness, loading state, collection details, chunk totals,
+            source path, and indexed document count.
         """
         registry_stats = self.registry.stats()
 
@@ -214,6 +241,9 @@ class KBManager:
     @property
     def chunk_count(self) -> int:
         """
-        Total chunks in ChromaDB.
+        Return the number of document chunks in Chroma.
+
+        Returns:
+            int: Chunk count in the configured collection.
         """
         return self.repository.count()

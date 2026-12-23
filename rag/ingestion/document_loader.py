@@ -8,11 +8,14 @@ the existing RAG ingestion pipeline already
 works with them.
 """
 
+# Standard library imports
 import hashlib
 from pathlib import Path
 
+# Third-party imports
 from langchain_pymupdf_layout import PyMuPDFLayoutLoader
 
+# Local application imports
 from logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -31,10 +34,20 @@ class DocumentLoader:
         file_path: str,
     ) -> list:
         """
-        Load a single PDF.
+        Load a single PDF into page-oriented LangChain Document objects.
+
+        Each page of the PDF becomes one LangChain Document, preserving the
+        source path in metadata so chunks can later be traced back.
+
+        Args:
+            file_path: Path to the PDF file to load.
 
         Returns:
-            List[LangChain Document]
+            List of LangChain Document objects, one per PDF page.
+
+        Raises:
+            Exception: Any error raised by ``PyMuPDFLayoutLoader`` (e.g.
+                missing or corrupt PDF) propagates to the caller.
         """
 
         logger.info(f"Loading PDF: {file_path}")
@@ -52,14 +65,23 @@ class DocumentLoader:
         directory: str,
     ) -> list:
         """
-        Load all PDFs from a directory.
+        Load all PDFs from a directory into LangChain Document objects.
+
+        Recursively finds ``*.pdf`` files under ``directory`` and loads each
+        one. A single malformed or unreadable PDF does not abort the whole
+        batch; failures are logged and counted in the summary.
+
+        Args:
+            directory: Path to the directory containing PDF files.
 
         Returns:
-            List[LangChain Document]
+            List of LangChain Document objects from all successfully loaded
+            PDFs.
         """
 
         documents = []
 
+        # Sort for deterministic ordering across runs.
         pdf_files = sorted(Path(directory).rglob("*.pdf"))
 
         logger.info(f"Found {len(pdf_files)} PDF files")
@@ -105,17 +127,22 @@ def calculate_document_hash(
     chunk_size: int = 8192,
 ) -> str:
     """
-    Generate SHA256 hash for a file.
+    Generate a SHA256 hash for a file.
+
+    Reads the file in ``chunk_size``-byte blocks so large documents do not
+    need to be fully loaded into memory.
 
     Args:
         file_path:
-            Full path to document.
-
+            Full path to the document to hash.
         chunk_size:
-            Bytes to read at a time.
+            Number of bytes to read at a time (default 8192).
 
     Returns:
-        SHA256 hash string.
+        SHA256 hash string of the file contents.
+
+    Raises:
+        FileNotFoundError: If ``file_path`` does not exist.
     """
 
     path = Path(file_path)
@@ -125,6 +152,7 @@ def calculate_document_hash(
 
     sha256 = hashlib.sha256()
 
+    # Stream the file in blocks to keep memory usage bounded for large files.
     with open(
         path,
         "rb",
@@ -153,20 +181,22 @@ def calculate_text_hash(
     text: str,
 ) -> str:
     """
-    Generate deterministic hash for text.
+    Generate a deterministic SHA256 hash for a text string.
 
-    Used for:
-        - Chunk deduplication
-        - Context validation
+    Used for chunk deduplication and context validation. Text is normalized
+    (stripped and line-ending unified) before hashing so equivalent content
+    produces the same hash regardless of platform line endings.
 
     Args:
         text:
-            Chunk text.
+            Chunk text to hash.
 
     Returns:
-        SHA256 hash string.
+        SHA256 hash string of the normalized text.
     """
 
+    # Normalize line endings and strip whitespace so equivalent content hashes
+    # identically across platforms.
     normalized_text = text.strip().replace("\r\n", "\n").replace("\r", "\n")
 
     return hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
@@ -181,17 +211,17 @@ def calculate_chunk_hash(
     chunk_text: str,
 ) -> str:
     """
-    Generate hash for a chunk.
+    Generate a SHA256 hash for a chunk of text.
 
-    Wrapper around text hashing
-    for future flexibility.
+    A thin wrapper around :func:`calculate_text_hash` kept for future
+    flexibility (e.g. adding chunk metadata to the hash input).
 
     Args:
         chunk_text:
-            Chunk content.
+            Chunk content to hash.
 
     Returns:
-        Chunk hash.
+        Chunk hash string.
     """
 
     return calculate_text_hash(chunk_text)
@@ -207,17 +237,19 @@ def documents_are_equal(
     file_path_b: str,
 ) -> bool:
     """
-    Compare two documents using hashes.
+    Compare two documents by their SHA256 file hashes.
 
     Args:
         file_path_a:
-            First document.
-
+            Path to the first document.
         file_path_b:
-            Second document.
+            Path to the second document.
 
     Returns:
-        True if identical.
+        True if both documents have identical contents, False otherwise.
+
+    Raises:
+        FileNotFoundError: If either file path does not exist.
     """
 
     return calculate_document_hash(file_path_a) == calculate_document_hash(file_path_b)
@@ -233,21 +265,18 @@ def short_hash(
     length: int = 12,
 ) -> str:
     """
-    Short display version of hash.
+    Return a shortened display version of a hash string.
 
-    Example:
-
-        a8d92f5aa8d2
+    Useful for logging and UI display where the full hash is too verbose.
 
     Args:
         hash_value:
-            Full SHA hash.
-
+            Full SHA hash string.
         length:
-            Visible characters.
+            Number of visible characters to keep (default 12).
 
     Returns:
-        Short hash.
+        The first ``length`` characters of the hash.
     """
 
     return hash_value[:length]
