@@ -1,8 +1,4 @@
-"""
-Chunk model used by the RAG pipeline.
-
-Represents a chunk generated from a source document.
-"""
+"""Data model for a text chunk produced by document ingestion."""
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,14 +6,13 @@ from typing import Any
 
 @dataclass
 class Chunk:
-    """
-    Represents a chunk of text extracted from a document.
+    """Represent one text chunk extracted from a source document.
 
     Attributes:
         id: Unique chunk identifier.
-        document_id: Parent document identifier.
+        document_id: Identifier of the source document.
         text: Chunk content.
-        metadata: Chunk metadata.
+        metadata: Additional information associated with the chunk.
     """
 
     id: str
@@ -26,6 +21,11 @@ class Chunk:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
+        """Convert this chunk into a JSON-serializable dictionary.
+
+        Returns:
+            dict: Chunk fields using the field names as keys.
+        """
         return {
             "id": self.id,
             "document_id": self.document_id,

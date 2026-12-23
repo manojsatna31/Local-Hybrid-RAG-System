@@ -1,9 +1,4 @@
-"""
-RAG response model.
-
-Represents the final response returned by the RAG pipeline,
-including the generated answer and supporting sources.
-"""
+"""Data model for the final response returned by the RAG pipeline."""
 
 from dataclasses import dataclass, field
 
@@ -12,13 +7,12 @@ from rag.model.search_result import SearchResult
 
 @dataclass
 class RagResponse:
-    """
-    Final RAG response.
+    """Represent an answer together with the sources used to produce it.
 
     Attributes:
         question: User question.
         answer: Generated answer.
-        sources: Retrieved search results used to generate the answer.
+        sources: Retrieved search results that support the answer.
     """
 
     question: str
@@ -26,6 +20,11 @@ class RagResponse:
     sources: list[SearchResult] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """Convert this response into a JSON-serializable dictionary.
+
+        Returns:
+            dict: Response fields; each source is converted to a dictionary.
+        """
         return {
             "question": self.question,
             "answer": self.answer,

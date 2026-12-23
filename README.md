@@ -108,6 +108,80 @@ This phase runs at query time and is divided into **1. Retriever (Hybrid Search 
     * **How it helps the next step (end of pipeline):** It produces the clear, context-grounded response returned to the user, completing the end-to-end flow from knowledge base preparation to final answer.
 
 ---
+## Behind the Scenes — Upload & Search Flows
+
+The architecture diagrams above show *what* happens. This section shows *exactly what happens in code* for the two flows that matter most: indexing a PDF, and answering a question.
+
+### 📤 Upload flow — indexing a PDF into the knowledge base
+
+```bash
+PDF file (knowledge/my.pdf or uploaded via UI)
+   │
+   ▼ ① DocumentLoader.load_pdf()              rag/ingestion/document_loader.py
+      • PyMuPDFLayoutLoader parses the PDF → one LangChain Document per page
+      • Each Document carries {source, page, file_name}
+   │
+   ▼ ② IngestionService.ingest_file()          rag/ingestion/ingestion_service.py
+      • calculate_document_hash(pdf) → SHA-256 of raw file bytes
+      • DocumentRegistry.exists(hash)? ── yes ──▶ SKIP (already indexed)
+      │ no
+      ▼ ③ ChunkService.split_documents()      rag/ingestion/chunk_service.py
+         • RecursiveCharacterTextSplitter (RAG_CHUNK_SIZE=600, OVERLAP=150)
+         • Adds chunk_id, chunk_index, document_hash, source_file, page metadata
+      │
+      ▼ ④ ChromaRepository.add_chunks()        rag/knowledgebase/chroma_repository.py
+         • Batches of 50 → vector_store.add_documents(batch)
+      │
+      ▼ ⑤ Chroma (embedding_function=OllamaEmbeddings(...))
+         • Chroma internally calls embedding_function.embed_documents(texts)
+         • → HTTP POST http://localhost:11434/api/embed {model: nomic-embed-text}
+         • ← 768-dim vector per chunk
+         • → collection.add(ids, documents, metadatas, embeddings)
+      │
+      ▼ ⑥ DocumentRegistry.register_document()  rag/metadata/document_registry.py
+         • Writes {hash, file_name, chunk_count} to document_registry.json
+   │
+   ▼ ✅ Persisted: chunk text + vectors in chroma_db/, registry in document_registry.json
+```
+
+### 🔍 Search flow — answering a question
+
+```bash
+User question
+│
+▼ ① RAGService.query(question)              rag/rag_service.py
+│
+▼ ② Retriever.retrieve(question)            rag/retrieval/retriever.py
+├─ _vector_search(question)
+│    • Chroma.similarity_search_with_score(query, k)
+│    • Chroma internally calls embedding_function.embed_query(query)
+│    • → HTTP POST /api/embed (single input) → 768-dim query vector
+│    • → collection.query(query_embeddings=[vec], n_results=k)
+│    • ← top-k (Document, distance) pairs
+│
+├─ _bm25_search(question)
+│    • BM25 over in-memory chunk text (built from Chroma documents)
+│    • ← top-k keyword-ranked chunks
+│
+└─ merge + dedupe on (source, page, MD5(normalized text))
+• Reciprocal-rank fusion / score normalization
+• ← unified candidate pool
+│
+▼ ③ Reranker.rerank(question, candidates)   rag/retrieval/reranker.py
+• FlashRank ms-marco-MiniLM-L-12-v2 cross-encoder re-scores each candidate
+• ← candidates sorted by rerank_score
+│
+▼ ④ ContextBuilder.filter_results() / .build()  rag/retrieval/context_builder.py
+• Threshold + top-N → structured "Context" string
+│
+▼ ⑤ AnswerGenerator.generate(question, context)  rag/generation/answer_generator.py
+• Ollama OpenAI-compatible endpoint (BASE_URL) → llama3.1
+• ← grounded answer + sources[] (each with hybrid_score, rerank_score)
+│
+▼ ✅ { answer, sources[] }
+```
+
+---
 
 
 | Stage | Modules | Responsibility |
@@ -192,6 +266,11 @@ curl -X POST http://127.0.0.1:8000/query \
 ├── rag_ui.py             # Streamlit workbench
 ├── requirements.txt      # Python package dependencies
 ├── asserts/              # documentation diagrams and images
+├── docs/
+│   ├── embedding-internals.md   # how Chroma embeds + verification
+│   ├── ingestion-flow.md        # upload → index walkthrough
+│   ├── model-selection.md       # ★ NEW — embedding & reranker model choices
+│   └── retrieval-flow.md        # question → answer walkthrough
 ├── colabs/
 │   ├── colab-ollam.ipynb      # notebook to run Ollama on a Google Colab GPU
 │   └── colab-ollam-guide.md   # setup instructions for the Colab notebook
@@ -288,3 +367,7 @@ send_messages.append(context)   # inject before the final LLM call
 |---|---|
 | [SETUP.md](./SETUP.md) | Install, configure, run, verify, troubleshoot |
 | [colabs/colab-ollam-guide.md](./colabs/colab-ollam-guide.md) | Run Ollama on Colab GPU + Cloudflare Tunnel, connect this app to it |
+| [docs/ingestion-flow.md](./docs/ingestion-flow.md) | Behind the scenes: PDF → chunks → embeddings → ChromaDB |
+| [docs/retrieval-flow.md](./docs/retrieval-flow.md) | Behind the scenes: question → hybrid search → rerank → answer |
+| [docs/embedding-internals.md](./docs/embedding-internals.md) | How Chroma's `embedding_function` fires + 4 verification methods |
+| [docs/model-selection.md](./docs/model-selection.md) | Default models, alternatives, hardware tiers, switching guide |
