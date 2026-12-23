@@ -1,5 +1,15 @@
 # Local Hybrid RAG System
 
+![Ollama](https://img.shields.io/badge/Ollama-Local%20LLM-000000?logo=ollama&logoColor=white)
+![BM25](https://img.shields.io/badge/BM25-Keyword%20Search-blue)
+![Nomic Embed](https://img.shields.io/badge/Nomic_embed-Embeddings-5B8DEF)
+![FlashRank](https://img.shields.io/badge/FlashRank-Cross--Encoder-6E56CF)
+![Hybrid](https://img.shields.io/badge/Retrieval-Hybrid%20%7C%20Vector%20%2B%20BM25-9333EA)
+![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector%20Store-FF6B6B)
+![LangChain](https://img.shields.io/badge/LangChain-RAG%20Orchestration-1C3C3C?logo=langchain&logoColor=white)
+
+
+
 > A local **Retrieval-Augmented Generation (RAG)** platform built on **Ollama, ChromaDB, Hybrid Retrieval (Vector Search + BM25)**, and **FlashRank Re-Ranking** over your own PDF knowledge base.
 
 ---
